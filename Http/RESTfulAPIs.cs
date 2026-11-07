@@ -34,7 +34,7 @@ namespace net.vieapps.Services.APIGateway
 
 		public static List<string> ExcludedHeaders { get; } = UtilityService.GetAppSetting("APIs:ExcludedHeaders", "connection,accept,accept-encoding,accept-language,cache-control,cookie,content-type,content-length,user-agent,referer,host,origin,if-modified-since,if-none-match,upgrade-insecure-requests,priority,purpose,ms-aspnetcore-token,x-forwarded-for,x-forwarded-proto,x-forwarded-port,x-original-for,x-original-proto,x-original-remote-endpoint,x-original-port,cdn-loop").ToList();
 
-		public static HashSet<string> NoTokenRequiredServices { get; } = $"{UtilityService.GetAppSetting("APIs:NoTokenRequiredServices", "")}|test|trace|metrics|indexes|iplocations|discovery|webhook|webhooks".ToLower().ToHashSet('|', true);
+		public static HashSet<string> NoTokenRequiredServices { get; } = $"{UtilityService.GetAppSetting("APIs:NoTokenRequiredServices", "")}|test|indexes|iplocations|discovery|webhook|webhooks".ToLower().ToHashSet('|', true);
 
 		public static string PrivateToken { get; } = UtilityService.GetAppSetting("APIs:PrivateToken", UtilityService.NewUUID);
 
@@ -154,7 +154,7 @@ namespace net.vieapps.Services.APIGateway
 				else if (requestInfo.ObjectName.IsEquals("Activate"))
 					isActivationProccessed = requestInfo.Verb.IsEquals("GET");
 			}
-			else if (svcName.IsStartsWith("Metric") || svcName.IsStartsWith("Statistic") || svcName.IsStartsWith("Hit") || svcName.IsStartsWith("Visit") || svcName.IsStartsWith("Counter") || svcName.IsStartsWith("Session") || svcName.IsStartsWith("Online"))
+			else if (svcName.IsStartsWith("Statistic") || svcName.IsStartsWith("Hit") || svcName.IsStartsWith("Visit") || svcName.IsStartsWith("Counter") || svcName.IsStartsWith("Session") || svcName.IsStartsWith("Online"))
 			{
 				requestInfo.ServiceName = "Users";
 				requestInfo.ObjectName = svcName.IsStartsWith("Metric") || svcName.IsStartsWith("Statistic")
@@ -163,8 +163,6 @@ namespace net.vieapps.Services.APIGateway
 						? "Visit.Statistics"
 						: "Session.Statistics";
 			}
-			else if (svcName.IsEquals("Trace"))
-				requestInfo.ServiceName = "Logs";
 
 			// check token & session
 			try
@@ -334,11 +332,10 @@ namespace net.vieapps.Services.APIGateway
 						else
 							webhook.Execute(ex => Global.WriteLogsAsync(RESTfulAPIs.Logger, "WebHooks", $"Error occurred while processing a web-hook message => {ex.Message}", ex, Global.ServiceName, LogLevel.Error, requestInfo.CorrelationID));
 
-						context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
 						if (!string.IsNullOrWhiteSpace(contentType) && !"application/json".IsEquals(contentType) && !string.IsNullOrWhiteSpace(contentBody))
-							await context.WriteAsync(contentType, response.Get<string>("Cache-Control"), contentBody.ToBytes(), cts.Token).ConfigureAwait(false);
+							await context.WriteAsync(contentType, response.Get<string>("Cache-Control"), contentBody.ToBytes(), stopwatch, cts.Token).ConfigureAwait(false);
 						else
-							await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+							await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 					}
 				}
 				catch (Exception ex)
@@ -357,56 +354,7 @@ namespace net.vieapps.Services.APIGateway
 							: requestInfo.ObjectName.IsEquals("definitions")
 								? await context.CallServiceAsync(requestInfo.PrepareDefinitionRelated(), cts.Token, RESTfulAPIs.Logger, "Http.Definitions").ConfigureAwait(false)
 								: throw new InvalidRequestException();
-					context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
-				}
-				catch (Exception ex)
-				{
-					context.WriteError(RESTfulAPIs.Logger, ex, requestInfo);
-				}
-
-			// process request of logs
-			else if (requestInfo.ServiceName.IsEquals("logs"))
-				try
-				{
-					if (!requestInfo.IsAuthenticated() && !svcName.IsEquals("Trace"))
-						throw new UnauthorizedAccessException();
-
-					if (!requestInfo.Verb.IsEquals("GET"))
-						throw new MethodNotAllowedException(requestInfo.Verb);
-
-					if (svcName.IsEquals("Trace"))
-					{
-						var time = DateTime.Now.AddMinutes(-1);
-
-						var paginationJson = new JObject();
-						if (Int32.TryParse(requestInfo.GetParameter("x-page"), out var pageNumber) && pageNumber > 0)
-							paginationJson["PageNumber"] = pageNumber;
-
-						var filterJson = new JObject();
-						if (requestInfo.TryGetParameter("x-correlation-id", out var correlationID))
-						{
-							filterJson["CorrelationID"] = correlationID;
-							requestInfo.CorrelationID = context.SetItem("Correlation-ID", UtilityService.NewUUID);
-						}
-						filterJson["ServiceName"] = requestInfo.GetParameter("x-service-name");
-						filterJson["ObjectName"] = requestInfo.GetParameter("x-object-name");
-						filterJson["StartTime"] = requestInfo.GetParameter("x-start-time") ?? new DateTime(time.Year, time.Month, time.Day, time.Hour, time.Minute, 0).ToIsoString();
-						filterJson["EndTime"] = requestInfo.GetParameter("x-end-time") ?? new DateTime(time.Year, time.Month, time.Day, time.Hour, time.Minute, 59).ToIsoString();
-
-						requestInfo.Query.Remove("x-page");
-						requestInfo.Query.Remove("x-correlation-id");
-						requestInfo.Query.Remove("x-service-name");
-						requestInfo.Query.Remove("x-object-name");
-						requestInfo.Query.Remove("x-start-time");
-						requestInfo.Query.Remove("x-end-time");
-						requestInfo.Query["x-request"] = new JObject { ["FilterBy"] = filterJson, ["Pagination"] = paginationJson }.AsString().Url64Encode();
-					}
-
-					requestInfo.ObjectName = "service";
-					var response = await context.CallServiceAsync(requestInfo, cts.Token).ConfigureAwait(false);
-					context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+					await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -452,7 +400,7 @@ namespace net.vieapps.Services.APIGateway
 							SmtpUsername = data.Get<string>("Smtp.User"),
 							SmtpPassword = data.Get<string>("Smtp.UserPassword")
 						}.SendAsync(cts.Token).ConfigureAwait(false);
-						await context.WriteAsync(new JObject { ["Status"] = "Success" }, cts.Token).ConfigureAwait(false);
+						await context.WriteAsync(new JObject { ["Status"] = "Success" }, stopwatch, cts.Token).ConfigureAwait(false);
 					}
 					else
 						throw new MethodNotAllowedException(requestInfo.Verb);
@@ -483,7 +431,7 @@ namespace net.vieapps.Services.APIGateway
 							["IP"] = ipAddress,
 							["Geo"] = location
 						}
-					}, cts.Token).ConfigureAwait(false);
+					}, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -501,7 +449,7 @@ namespace net.vieapps.Services.APIGateway
 							Type = "Broadcast#Client",
 							Data = requestInfo.BodyAsJson.As<UpdateMessage>().ToJson()
 						}.Send();
-						await context.WriteAsync(new JObject { ["Status"] = "Success" }, cts.Token).ConfigureAwait(false);
+						await context.WriteAsync(new JObject { ["Status"] = "Success" }, stopwatch, cts.Token).ConfigureAwait(false);
 					}
 					else
 						throw new InvalidRequestException();
@@ -516,8 +464,7 @@ namespace net.vieapps.Services.APIGateway
 				try
 				{
 					var response = await requestInfo.FlushCachingStoragesAsync(cts.Token).ConfigureAwait(false);
-					context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+					await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -551,8 +498,7 @@ namespace net.vieapps.Services.APIGateway
 							secrets.Add(result);
 						});
 					var response = secrets.ToJArray();
-					context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+					await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -564,8 +510,7 @@ namespace net.vieapps.Services.APIGateway
 				try
 				{
 					var response = await requestInfo.ForwardRequestAsync(cts.Token).ConfigureAwait(false);
-					context.UpdateServerTiming("ngxForward", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+					await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (RemoteServerException ex)
 				{
@@ -610,6 +555,9 @@ namespace net.vieapps.Services.APIGateway
 						}
 					}
 
+					// prepare request of logs
+					requestInfo.ObjectName = requestInfo.ServiceName.IsEquals("logs") && string.IsNullOrWhiteSpace(requestInfo.ObjectName) ? "service" : requestInfo.ObjectName;
+
 					// process the request
 					var response = requestInfo.Verb.IsEquals("PATCH")
 						? "rollback".IsEquals(requestInfo.GetParameter("x-patch-mode"))
@@ -620,8 +568,7 @@ namespace net.vieapps.Services.APIGateway
 									? await context.SyncAsync(requestInfo, cts.Token).ConfigureAwait(false)
 									: throw new InvalidRequestException()
 						: await context.CallServiceAsync(requestInfo, cts.Token, RESTfulAPIs.Logger, "RESTfulAPIs").ConfigureAwait(false);
-					context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
-					await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
+					await context.WriteAsync(response, stopwatch, cts.Token).ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -629,17 +576,24 @@ namespace net.vieapps.Services.APIGateway
 				}
 		}
 
-		static Task WriteAsync(this HttpContext context, string contentType, string cacheControl, byte[] body, CancellationToken cancellationToken)
-			=> context.WriteAsync(body, new Dictionary<string, string>
+		static Task WriteAsync(this HttpContext context, string contentType, string cacheControl, byte[] body, Stopwatch stopwatch, CancellationToken cancellationToken)
+		{
+			if (stopwatch != null)
+				context.UpdateServerTiming("ngxServe", stopwatch.ElapsedMilliseconds);
+			return context.WriteAsync(body, new Dictionary<string, string>
 			{
 				["Content-Type"] = contentType ?? "application/json; charset=utf-8",
 				["Cache-Control"] = cacheControl ?? context.GetHttpCacheControl(true),
 				["X-Node"] = Global.NodeID,
 				["X-Correlation-ID"] = context.GetCorrelationID()
 			}, cancellationToken);
+		}
+
+		static Task WriteAsync(this HttpContext context, JToken json, Stopwatch stopwatch, CancellationToken cancellationToken)
+			=> context.WriteAsync(null, null, json.ToBytes(RESTfulAPIs.JsonFormat), stopwatch, cancellationToken);
 
 		static Task WriteAsync(this HttpContext context, JToken json, CancellationToken cancellationToken)
-			=> context.WriteAsync(null, null, json.ToBytes(RESTfulAPIs.JsonFormat), cancellationToken);
+			=> context.WriteAsync(json, null, cancellationToken);
 
 		#region Create/Renew a session
 		static async Task CreateOrRenewSessionAsync(this HttpContext context, RequestInfo requestInfo, JToken session = null, bool sendSessionState = true)

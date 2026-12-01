@@ -111,6 +111,12 @@ namespace net.vieapps.Services.APIGateway
 				if (".well-known".IsEquals(serviceName) || "autodiscover".IsEquals(serviceName))
 					serviceName = "discovery";
 
+				else if ("logs".IsEquals(serviceName) && "search".IsEquals(objectName))
+				{
+					objectName = "service";
+					objectIdentity = "search";
+				}
+
 				queryString["service-name"] = serviceName;
 				queryString["object-name"] = objectName;
 				queryString["object-identity"] = objectIdentity;
@@ -554,9 +560,6 @@ namespace net.vieapps.Services.APIGateway
 								requestInfo.Extra["Signature"] = authenticateToken.GetHMACSHA256(Global.ValidationKey);
 						}
 					}
-
-					// prepare request of logs
-					requestInfo.ObjectName = requestInfo.ServiceName.IsEquals("logs") && string.IsNullOrWhiteSpace(requestInfo.ObjectName) ? "service" : requestInfo.ObjectName;
 
 					// process the request
 					var response = requestInfo.Verb.IsEquals("PATCH")

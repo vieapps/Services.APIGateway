@@ -8,6 +8,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("VIEApps NGX")]
 [assembly: AssemblyCopyright("© 2026 VIEApps.net")]
 
-[assembly: AssemblyVersion("10.10.2610.3")]
-[assembly: AssemblyFileVersion("10.10.2610.3")]
-[assembly: AssemblyInformationalVersion("10.10.2026.11.04@net48#blue.ocean")]
+[assembly: AssemblyVersion("10.11.2612.1")]
+[assembly: AssemblyFileVersion("10.11.2612.1")]
+[assembly: AssemblyInformationalVersion("10.11.2026.12.01@net48#blue.ocean")]

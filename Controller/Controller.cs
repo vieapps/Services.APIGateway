@@ -1105,8 +1105,11 @@ namespace net.vieapps.Services.APIGateway
 							svcInfo.Instance.Process,
 							_ =>
 							{
-								using (svcInfo.Instance.Process)
-									this.BusinessServices[kvp.Key].Set("State", "Running");
+								if (svcInfo.Instance != null && svcInfo.Instance.Process != null)
+								{
+									using (svcInfo.Instance.Process)
+										this.BusinessServices[kvp.Key].Set("State", "Running");
+								}
 								svcInfo.Instance = null;
 								svcInfo.RecycleAt = DateTime.Now.AddHours(svcInfo.RecyclePeriod > 0 ? svcInfo.RecyclePeriod : 24);
 								Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when recycled ({svcInfo.RecycleAt.Value:HH:mm:ss})");
@@ -1128,8 +1131,11 @@ namespace net.vieapps.Services.APIGateway
 									svcInfo.Instance.Process, 
 									_ =>
 									{
-										using (svcInfo.Instance.Process)
-											this.BusinessServices[kvp.Key].Set("State", "Running");
+										if (svcInfo.Instance != null && svcInfo.Instance.Process != null)
+										{
+											using (svcInfo.Instance.Process)
+												this.BusinessServices[kvp.Key].Set("State", "Running");
+										}
 										svcInfo.Instance = null;
 										Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when reach threshold ({(terminatedByHighCpu ? $"CPU: {svcInfo.CpuUsage:##0.00}%" : "")}{(terminatedByHighMemory ? $"Memory: {svcInfo.MemoryUsage:###,###,###0}MB" : "")})");
 									}

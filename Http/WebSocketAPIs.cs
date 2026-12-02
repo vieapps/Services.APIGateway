@@ -875,11 +875,11 @@ namespace net.vieapps.Services.APIGateway
 				{
 					WebSocketAPIs.Logger.LogError($"Error occurred while sending an error message via WebSocket => {wse.Message}", wse);
 				}
-				await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", body?.Get<string>("Message"), ex, Global.ServiceName, LogLevel.Error, correlationID, $"Request: {requestObj.ToJson().ToString(RESTfulAPIs.JsonFormat)}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}").ConfigureAwait(false);
+				await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", body?.Get<string>("Message"), ex, Global.ServiceName, LogLevel.Error, correlationID, $"Request: {requestObj.ToJson().AsString(RESTfulAPIs.JsonFormat)}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}").ConfigureAwait(false);
 			}
 			catch (Exception ex)
 			{
-				await websocket.SendAsync(ex, correlationID, requestObj.Get<string>("ID"), $"Request: {requestObj.ToJson().ToString(RESTfulAPIs.JsonFormat)}").ConfigureAwait(false);
+				await websocket.SendAsync(ex, correlationID, requestObj.Get<string>("ID"), $"Request: {requestObj.ToJson().AsString(RESTfulAPIs.JsonFormat)}").ConfigureAwait(false);
 			}
 		}
 	}

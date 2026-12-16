@@ -6,7 +6,6 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
@@ -14,21 +13,15 @@ using net.vieapps.Components.Utility;
 
 namespace net.vieapps.Services.APIGateway
 {
-	public abstract class ServiceHostingBase
+	public class ServiceHosting
 	{
-		protected string ServiceTypeName { get; private set; }
+		string ServiceTypeName { get; set; }
 
-		protected string ServiceAssemblyName { get; private set; }
+		string ServiceAssemblyName { get; set; }
 
-		protected Type ServiceType { get; set; }
+		Type ServiceType { get; set; }
 
-		protected virtual void PrepareServiceType(Action<ServiceHostingBase> onCompleted = null)
-		{
-			this.ServiceType = Type.GetType($"{this.ServiceTypeName},{this.ServiceAssemblyName}");
-			onCompleted?.Invoke(this);
-		}
-
-		public void Run(string[] args = null)
+		public void Run(string[] args)
 		{
 			try
 			{
@@ -52,13 +45,13 @@ namespace net.vieapps.Services.APIGateway
 			var doSyncWork = args?.FirstOrDefault(arg => arg.IsStartsWith("/do-sync-work")) != null;
 			var startBeforeDoingSyncWork = doSyncWork && args?.FirstOrDefault(arg => arg.IsStartsWith("/start-before-sync-work")) != null;
 			var connectRouterBeforeDoingSyncWork = doSyncWork && !startBeforeDoingSyncWork && args?.FirstOrDefault(arg => arg.IsStartsWith("/connect-router")) != null;
-			var powered = $"VIEApps NGX API Gateway - Service Hosting {RuntimeInformation.ProcessArchitecture.ToString().ToLower()} {Assembly.GetCallingAssembly().GetVersion()}";
+			var powered = $"VIEApps NGX API Gateway - Service Hosting {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLower()} {Assembly.GetCallingAssembly().GetVersion()}";
 
 			// prepare type name
 			this.ServiceTypeName = args?.FirstOrDefault(arg => arg.IsStartsWith("/svc:"))?.Replace(StringComparison.OrdinalIgnoreCase, "/svc:", "");
 			if (string.IsNullOrWhiteSpace(this.ServiceTypeName) && args?.FirstOrDefault(arg => arg.IsStartsWith("/svn:")) != null)
 			{
-				var fileInfo = new FileInfo(Path.Combine(UtilityService.GetAppSetting("Path:APIGateway:Controller"), $"VIEApps.Services.APIGateway.{(RuntimeInformation.FrameworkDescription.IsContains(".NET Framework") ? "exe" : "dll")}.config"));
+				var fileInfo = new FileInfo(Path.Combine(UtilityService.GetAppSetting("Path:APIGateway:Controller"), "VIEApps.Services.APIGateway.dll.config"));
 				if (fileInfo.Exists)
 					try
 					{
@@ -97,7 +90,7 @@ namespace net.vieapps.Services.APIGateway
 			// prepare the type of the service component
 			try
 			{
-				this.PrepareServiceType();
+				this.ServiceType = Type.GetType($"{this.ServiceTypeName},{this.ServiceAssemblyName}") ?? AssemblyLoader.GetType(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, $"{this.ServiceAssemblyName}.dll"), this.ServiceTypeName);
 				if (this.ServiceType == null)
 				{
 					Console.Error.WriteLine(powered);
@@ -157,7 +150,7 @@ namespace net.vieapps.Services.APIGateway
 
 			// prepare the signal to start/stop when the service was called from API Gateway
 			EventWaitHandle eventWaitHandle = null;
-			var useEventWaitHandle = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && !isUserInteractive && !doSyncWork;
+			var useEventWaitHandle = OperatingSystem.IsWindows() && !isUserInteractive && !doSyncWork;
 			if (useEventWaitHandle)
 			{
 				// get the flag of the existing instance
@@ -172,9 +165,8 @@ namespace net.vieapps.Services.APIGateway
 					if (!createdNew)
 						eventWaitHandle.Set();
 
-					// then exit
+					// then exit (this instance was not started, so no need to stop/dispose)
 					eventWaitHandle.Dispose();
-					service.Dispose();
 					return;
 				}
 			}
@@ -237,10 +229,23 @@ namespace net.vieapps.Services.APIGateway
 				}
 
 			// setup hooks
+			Task terminating = null;
+			var terminatingLock = new object();
+
+			async Task terminateAsync(string message, bool available, bool disconnect)
+			{
+				if (!service.Disposed)
+					await service.DisposeAsync(args?.ToArray(), available, disconnect, _ => logger.LogInformation(message)).ConfigureAwait(false);
+				await Task.Delay(123).ConfigureAwait(false);
+			}
+
 			void terminate(string message, bool available = true, bool disconnect = true)
-				=> (service.Disposed ? Task.CompletedTask : service.DisposeAsync(args?.ToArray(), available, disconnect, _ => logger.LogInformation(message)).AsTask())
-					.ContinueWith(async _ => await Task.Delay(123).ConfigureAwait(false), TaskContinuationOptions.OnlyOnRanToCompletion)
-					.Execute(true);
+			{
+				// only the first call does terminate, other calls (from other signals) wait for it
+				lock (terminatingLock)
+					terminating ??= terminateAsync(message, available, disconnect);
+				terminating.Execute(true);
+			}
 
 			AppDomain.CurrentDomain.ProcessExit += (sender, arguments) => terminate($"The service was terminated (by \"process exit\" signal) - Served times: {time.GetElapsedTimes()}", false);
 

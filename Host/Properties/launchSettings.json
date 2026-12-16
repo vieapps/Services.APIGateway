@@ -1,0 +1,8 @@
+{
+	"profiles": {
+		"APIGateway.ServiceHosting": {
+			"commandName": "Project",
+			"commandLineArgs": ""
+		}
+	}
+}

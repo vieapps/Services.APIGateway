@@ -20,7 +20,7 @@ using WampSharp.V2.Realm;
 
 namespace net.vieapps.Services.APIGateway
 {
-	public class RouterComponent : IDisposable
+	public class Router : IDisposable
 	{
 
 		#region Properties
@@ -61,7 +61,7 @@ namespace net.vieapps.Services.APIGateway
 		TimeSpan LastTotalProcessorTime { get; set; }
 		#endregion
 
-		public const string Powered = "WAMP#v23.8.1-Fleck#v1.2.0-SSL+rev:2026.05.01#re.united";
+		public const string Powered = "WAMP#v23.8.1-Fleck#v1.2.0-SSL+rev:2026.12.15#refactor";
 
 		public void Dispose()
 		{
@@ -104,13 +104,7 @@ namespace net.vieapps.Services.APIGateway
 					try
 					{
 						var sslCertificatePassword = ConfigurationManager.AppSettings["SslCertificate:Password"];
-#if NETSTANDARD2_0
-						this.SslCertificate = sslCertificatePassword != null
-							? new X509Certificate2(sslCertificateFilePath, sslCertificatePassword, X509KeyStorageFlags.UserKeySet)
-							: new X509Certificate2(sslCertificateFilePath);
-#else
 						this.SslCertificate = X509CertificateLoader.LoadPkcs12FromFile(sslCertificateFilePath, sslCertificatePassword, X509KeyStorageFlags.UserKeySet);
-#endif
 						this.SslProtocol = Enum.TryParse(ConfigurationManager.AppSettings["SslProtocol"] ?? "Tls12", out SslProtocols sslProtocol)
 							? sslProtocol
 							: SslProtocols.Tls12;
@@ -299,7 +293,7 @@ namespace net.vieapps.Services.APIGateway
 			{ "StatisticsServer", $"{this.StatisticsServer != null}".ToLower() },
 			{ "StatisticsServerPort", this.StatisticsServer != null ? this.StatisticsServer.Port : 56429 },
 			{ "Platform", $"{RuntimeInformation.FrameworkDescription} @ {(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "Windows" : RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "Linux" : "macOS")} {RuntimeInformation.OSArchitecture} ({(RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "Macintosh; Mac OS X; " : "")}{RuntimeInformation.OSDescription.Trim()})" },
-			{ "Powered", RouterComponent.Powered }
+			{ "Powered", Router.Powered }
 		};
 
 		public string RouterInfoString

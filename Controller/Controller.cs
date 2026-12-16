@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Configuration;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
+using System.Collections.Concurrent;
 using MongoDB.Driver.Linq;
 using Newtonsoft.Json.Linq;
 using WampSharp.V2.Client;
@@ -22,15 +22,12 @@ using net.vieapps.Components.Utility;
 
 namespace net.vieapps.Services.APIGateway
 {
-	public class Controller : IController, IDisposable
+	/// <summary>
+	/// Creates new instance of services controller
+	/// </summary>
+	/// <param name="cancellationToken">The cancellation token</param>
+	public class Controller(CancellationToken cancellationToken = default) : IController, IDisposable
 	{
-		/// <summary>
-		/// Creates new instance of services controller
-		/// </summary>
-		/// <param name="cancellationToken">The cancellation token</param>
-		public Controller(CancellationToken cancellationToken = default)
-			=> this.CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
 		public async Task DisposeAsync()
 		{
 			if (!this.IsDisposed)
@@ -59,8 +56,8 @@ namespace net.vieapps.Services.APIGateway
 				this.Arguments = arguments;
 				this.RunAs = runAs;
 				this.RecyclePeriod = !string.IsNullOrWhiteSpace(recyclePeriod) && Int32.TryParse(recyclePeriod, out var period) && period > 0 ? period : 0;
-				this.RecycleAt = string.IsNullOrWhiteSpace(recycleAt) || !DateTime.TryParse($"{DateTime.Now:yyyy/MM/dd} {recycleAt}", out var datetime) ? null as DateTime? : datetime < DateTime.Now ? datetime.AddHours(this.RecyclePeriod > 0 ? this.RecyclePeriod : 24) : datetime;
-				this.Extra = new Dictionary<string, object>(extra ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
+				this.RecycleAt = string.IsNullOrWhiteSpace(recycleAt) || !DateTime.TryParse($"{DateTime.Now:yyyy/MM/dd} {recycleAt}", out var datetime) ? null : this.GetNextRecycleTime(datetime);
+				this.Extra = new Dictionary<string, object>(extra ?? [], StringComparer.OrdinalIgnoreCase);
 			}
 
 			public string ID { get; }
@@ -92,6 +89,83 @@ namespace net.vieapps.Services.APIGateway
 			public Dictionary<string, object> Extra { get; }
 
 			public ExternalProcess.Info Instance { get; internal set; }
+
+			/// <summary>
+			/// Gets the next recycle time (the first time that greater than now, by adding the recycle period - default is 24 hours)
+			/// </summary>
+			/// <param name="time">The time to start from</param>
+			/// <returns></returns>
+			internal DateTime GetNextRecycleTime(DateTime time)
+			{
+				var period = this.RecyclePeriod > 0 ? this.RecyclePeriod : 24;
+				while (time <= DateTime.Now)
+					time = time.AddHours(period);
+				return time;
+			}
+
+			/// <summary>
+			/// Stops the instance: sends the stop signal first ('/agc:s' on Windows, 'exit' command via standard input on Linux/macOS),
+			/// then kills when it's still running after the timeout (at least 10 seconds on Windows)
+			/// </summary>
+			/// <param name="timeout">The timeout (in seconds) to wait for the instance exits</param>
+			/// <param name="restart">true to keep the 'Running' state (the watcher re-starts the service), false to mark the 'Stopped' state</param>
+			/// <param name="onCompleted">The action to run when the instance was stopped</param>
+			/// <param name="onError">The action to run when got error</param>
+			internal void Stop(int timeout, bool restart, Action<ProcessInfo> onCompleted = null, Action<Exception> onError = null)
+			{
+				var instance = this.Instance;
+				if (instance?.Process == null)
+				{
+					onCompleted?.Invoke(this);
+					return;
+				}
+
+				// mark the state before sending the stop signal => the watcher does not re-start the service when the instance was exited (stop)
+				this.Set("State", restart ? "Running" : "Stopped");
+
+				var exited = false;
+				var isWindows = OperatingSystem.IsWindows();
+				try
+				{
+					// Linux/macOS: send the 'exit' command via standard input
+					if (instance.Process.StartInfo.RedirectStandardInput)
+					{
+						instance.Process.StandardInput.WriteLine("exit");
+						instance.Process.StandardInput.Flush();
+					}
+
+					// Windows: start a process with '/agc:s' argument to raise the stop signal (the synchronous work instance does not listen the signal => just wait)
+					else if (isWindows && instance.Arguments.IsContains("/agc:r") && !instance.Arguments.IsContains("/do-sync-work"))
+						ExternalProcess.Start(instance.FilePath, instance.Arguments.Replace("/agc:r", "/agc:s"), "").Process?.Dispose();
+
+					exited = instance.Process.WaitForExit((isWindows ? Math.Max(timeout, 10) : timeout) * 1000);
+				}
+				catch (InvalidOperationException)
+				{
+					exited = true; // the process was exited and disposed by the 'Exited' event handler
+				}
+				catch { }
+
+				void completed(ExternalProcess.Info _)
+				{
+					try
+					{
+						instance.Process?.Dispose();
+					}
+					catch { }
+
+					// only clear when it's still the stopped instance (the watcher may start a new instance)
+					if (object.ReferenceEquals(this.Instance, instance))
+						this.Instance = null;
+
+					onCompleted?.Invoke(this);
+				}
+
+				if (exited)
+					completed(instance);
+				else
+					ExternalProcess.Stop(instance, completed, onError);
+			}
 
 			public void Set<T>(string name, T value)
 				=> this.Extra[name] = value;
@@ -142,7 +216,7 @@ namespace net.vieapps.Services.APIGateway
 
 		public ControllerInfo Info { get; private set; }
 
-		public CancellationTokenSource CancellationTokenSource { get; private set; }
+		public CancellationTokenSource CancellationTokenSource { get; private set; } = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
 		public CancellationToken CancellationToken => this.CancellationTokenSource.Token;
 
@@ -152,21 +226,17 @@ namespace net.vieapps.Services.APIGateway
 
 		IAsyncDisposable ManagingService { get; set; }
 
-		DateTime LogFlusherTime { get; set; } = DateTime.Now;
-
-		ExternalProcess.Info LogFlusher { get; set; }
-
 		IAsyncDisposable MessagingService { get; set; }
 
 		List<IDisposable> Timers { get; } = new List<IDisposable>();
 
-		Dictionary<string, ProcessInfo> Tasks { get; } = new Dictionary<string, ProcessInfo>(StringComparer.OrdinalIgnoreCase);
+		ConcurrentDictionary<string, ProcessInfo> Tasks { get; } = new(StringComparer.OrdinalIgnoreCase);
 
 		string WorkingDirectory { get; } = $"{Directory.GetCurrentDirectory()}{Path.DirectorySeparatorChar}";
 
 		string ServiceHosting { get; set; } = "VIEApps.Services.APIGateway";
 
-		Dictionary<string, ProcessInfo> BusinessServices { get; } = new Dictionary<string, ProcessInfo>(StringComparer.OrdinalIgnoreCase);
+		ConcurrentDictionary<string, ProcessInfo> BusinessServices { get; } = new(StringComparer.OrdinalIgnoreCase);
 
 		MailSender MailSender { get; set; }
 
@@ -180,8 +250,6 @@ namespace net.vieapps.Services.APIGateway
 
 		bool AllowRegisterHelperTimers { get; set; } = true;
 
-		bool AllowLogsFlusher { get; set; } = "true".IsEquals(UtilityService.GetAppSetting("Controller:Helper:FlushLogs", "false"));
-
 		bool IsHouseKeeperRunning { get; set; } = false;
 
 		bool IsTaskSchedulerRunning { get; set; } = false;
@@ -189,8 +257,6 @@ namespace net.vieapps.Services.APIGateway
 		public bool IsDisposed { get; private set; } = false;
 
 		bool IsUserInteractive { get; set; } = false;
-
-		bool IsWindows { get; } = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
 		bool IsTimers { get; } = "true".IsEquals(UtilityService.GetAppSetting("Controller:Timers"));
 
@@ -202,7 +268,7 @@ namespace net.vieapps.Services.APIGateway
 
 		int SchedulingInterval { get; } = Int32.TryParse(UtilityService.GetAppSetting("Controller:Timers:Interval:Scheduler", "900"), out var interval) && interval > 0 ? interval : 900;
 
-		int FlushingInterval { get; } = Int32.TryParse(UtilityService.GetAppSetting("Controller:Timers:Interval:FlushLogs", "13"), out var interval) && interval > 0 ? interval : 13;
+		int Interval { get; } = Int32.TryParse(UtilityService.GetAppSetting("Controller:Timers:Interval", "13"), out var interval) && interval > 0 ? interval : 13;
 
 		int SendMailInterval { get; } = Int32.TryParse(UtilityService.GetAppSetting("Controller:Timers:Interval:Mail", "5"), out var interval) && interval > 0 ? interval : 5;
 
@@ -221,6 +287,19 @@ namespace net.vieapps.Services.APIGateway
 		DateTime LastWatch { get; set; } = DateTime.Now;
 
 		int WatchingInterval { get; set; } = 15;
+
+		int StoppingTimeout { get; } = Int32.TryParse(UtilityService.GetAppSetting("Controller:Services:StoppingTimeout", "5"), out var timeout) && timeout > 0 ? timeout : 5;
+
+		string PrepareTimestamps(string input)
+		{
+			input = input.IsContains("{node-id}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{node-id}", Global.NodeID) : input;
+			input = input.IsContains("{iso-date}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-date}", DateTime.Now.ToString("yyyy-MM-dd")) : input;
+			input = input.IsContains("{iso-time}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time}", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")) : input;
+			input = input.IsContains("{iso-time-seconds}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-seconds}", DateTime.Now.ToString("yyyy.MM.dd.HH.mm.ss")) : input;
+			input = input.IsContains("{iso-time-miliseconds}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-miliseconds}", DateTime.Now.ToString("yyyy.MM.dd.HH.mm.ss.fff")) : input;
+			input = input.IsContains("{iso-time-stamp}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-stamp}", DateTime.Now.ToUnixTimestamp().ToString()) : input;
+			return input;
+		}
 		#endregion
 
 		#region Start/Stop controller
@@ -470,7 +549,7 @@ namespace net.vieapps.Services.APIGateway
 								if (this.AllowRegisterBusinessServices)
 								{
 									this.BusinessServices.ForEach(kvp => this.StartBusinessService(kvp.Key), true);
-									this.StartTimer(() => this.WatchBusinessServices(), 5);
+									this.StartTimer(this.WatchBusinessServices, 5);
 								}
 							}
 
@@ -562,24 +641,6 @@ namespace net.vieapps.Services.APIGateway
 			if (this.AllowRouter)
 				connectRouter();
 
-			// flush logs
-			var allowLogsFlusher = (this.AllowRegisterHelperServices && this.AllowLogsFlusher) || args?.FirstOrDefault(arg => arg.IsStartsWith("/log-flusher")) != null;
-			if (allowLogsFlusher)
-				allowLogsFlusher = args?.FirstOrDefault(arg => arg.IsStartsWith("/no-log-flusher")) == null;
-			if (allowLogsFlusher)
-			{
-				this.StartTimer(() =>
-				{
-					if (this.LogFlusher == null)
-						this.StartLogFlusher("/do-sync-work /flush");
-				}, this.FlushingInterval);
-				this.StartTimer(() =>
-				{
-					if ((DateTime.Now - this.LogFlusherTime).TotalMinutes > 10)
-						ExternalProcess.Kill(this.LogFlusher?.Process);
-				}, 60);
-			}
-
 			// warm-up/refresh HTTP services
 			if (this.AllowRegisterHelperServices)
 			{
@@ -595,13 +656,13 @@ namespace net.vieapps.Services.APIGateway
 							for (var index = 0; index < nodes; index++)
 								try
 								{
-									using (var request = await new Uri(this.PrepareTimestamps(url)).SendHttpRequestAsync().ConfigureAwait(false))
+									using var request = await new Uri(this.PrepareTimestamps(url)).SendHttpRequestAsync().ConfigureAwait(false);
 									await Task.Delay(UtilityService.GetRandomNumber(123, 456)).ConfigureAwait(false);
 								}
 								catch { }
 						});
 					warmUpAsync().Execute();
-					this.StartTimer(warmUpAsync, this.FlushingInterval * this.FlushingInterval);
+					this.StartTimer(warmUpAsync, this.Interval * this.Interval);
 				}
 			}
 		}
@@ -666,7 +727,6 @@ namespace net.vieapps.Services.APIGateway
 
 			if (this.AllowRegisterHelperServices)
 			{
-				this.StopLogFlusher();
 				if (this.MessagingService != null)
 					try
 					{
@@ -683,7 +743,6 @@ namespace net.vieapps.Services.APIGateway
 			}
 
 			// do clean-up tasks
-			/*
 			if (this.AllowRegisterHelperServices)
 			{
 				try
@@ -699,7 +758,6 @@ namespace net.vieapps.Services.APIGateway
 				}
 				catch { }
 			}
-			*/
 
 			// disconnect from API Gateway Router
 			try
@@ -749,7 +807,7 @@ namespace net.vieapps.Services.APIGateway
 						connectionStrings[connectionString.Name] = connectionString.ConnectionString;
 				}
 
-			if (!(ConfigurationManager.GetSection(dbprovidersSection) is AppConfigurationSectionHandler dbProvidersConfiguration))
+			if (ConfigurationManager.GetSection(dbprovidersSection) is not AppConfigurationSectionHandler dbProvidersConfiguration)
 				dbProvidersConfiguration = ConfigurationManager.GetSection("dbProviderFactories") as AppConfigurationSectionHandler;
 			dbProvidersConfiguration?.Section.SelectNodes("./add").ToList().ForEach(dbProviderNode =>
 			{
@@ -960,14 +1018,15 @@ namespace net.vieapps.Services.APIGateway
 			if (this.IsBusinessServiceRunning(name))
 				return;
 
+			var isWindows = OperatingSystem.IsWindows();
 			var re = "Running".IsEquals(this.BusinessServices[name].Get<string>("State")) ? "re-" : "";
 			Global.OnProcess?.Invoke($"[{name}] => The service is {re}starting");
 
 			try
 			{
 				var serviceHosting = string.IsNullOrWhiteSpace(this.BusinessServices[name].Executable) ? this.ServiceHosting : this.BusinessServices[name].Executable;
-				if (!File.Exists(serviceHosting + (this.IsWindows ? ".exe" : "")))
-					throw new FileNotFoundException($"The service hosting is not found [{serviceHosting + (this.IsWindows ? ".exe" : "")}]");
+				if (!File.Exists(serviceHosting + (isWindows ? ".exe" : "")))
+					throw new FileNotFoundException($"The service hosting is not found [{serviceHosting + (isWindows ? ".exe" : "")}]");
 
 				this.BusinessServices[name].Instance = ExternalProcess.Start
 				(
@@ -994,7 +1053,11 @@ namespace net.vieapps.Services.APIGateway
 						}
 					},
 					null,
-					!this.IsWindows
+					// capture the output (redirect the standard input/output/error) on Linux/macOS only:
+					// - Linux/macOS: stop the instance by sending 'exit' via standard input, got messages via standard output
+					// - Windows: must NOT redirect (and must create no window), otherwise the process info (TotalProcessorTime, WorkingSet64) is always 0
+					//   => CPU/RAM thresholds never work (no error, no log); stop the instance by the '/agc:s' signal (named EventWaitHandle) instead
+					!isWindows
 				);
 
 				var svcInfo = this.BusinessServices[name];
@@ -1022,7 +1085,7 @@ namespace net.vieapps.Services.APIGateway
 		public void StopBusinessService(string name, bool available, bool sendServiceInfo = true)
 		{
 			name = !string.IsNullOrWhiteSpace(name) ? name.ToArray('.').Last().ToLower() : "unknown";
-			if (!this.BusinessServices.ContainsKey(name))
+			if (!this.IsBusinessServiceAvailable(name))
 			{
 				var ex = new ServiceNotFoundException($"The service [{name}] is not found");
 				Global.OnError?.Invoke($"[{name}] => {ex.Message}", ex);
@@ -1034,50 +1097,31 @@ namespace net.vieapps.Services.APIGateway
 				return;
 
 			Global.OnProcess?.Invoke($"[{name}] => The service is stopping");
-			if (this.IsWindows)
-				try
+
+			// keep the arguments before stopping ('Exited' event handler sets the instance to null)
+			var arguments = processInfo.Instance.Arguments;
+			processInfo.Stop
+			(
+				this.StoppingTimeout,
+				false,
+				_ =>
 				{
-					var info = ExternalProcess.Start(processInfo.Instance.FilePath, processInfo.Instance.Arguments.Replace("/agc:r", "/agc:s"), "");
-					using (info.Process)
-						this.BusinessServices[name].Set("State", "Stopped");
 					if (sendServiceInfo)
-						this.SendServiceInfo(name, processInfo.Instance?.Arguments, available, false);
-				}
-				catch (Exception ex)
+						this.SendServiceInfo(name, arguments, available, false);
+				},
+				ex =>
 				{
 					Global.OnError?.Invoke($"Error occurred while stopping the service [{name}] => {ex.Message}", ex);
-					this.BusinessServices[name].Set(new Dictionary<string, string>
+					processInfo.Set(new Dictionary<string, string>
 					{
 						{ "State", "Error" },
 						{ "Error", ex.Message },
 						{ "Stack", ex.StackTrace }
 					});
 					if (sendServiceInfo)
-						this.SendServiceInfo(name, processInfo.Instance?.Arguments, false, false);
+						this.SendServiceInfo(name, arguments, false, false);
 				}
-			else
-				ExternalProcess.Stop
-				(
-					processInfo.Instance,
-					info =>
-					{
-						this.BusinessServices[name].Set("State", "Stopped");
-						if (sendServiceInfo)
-							this.SendServiceInfo(name, processInfo.Instance?.Arguments, available, false);
-					},
-					ex =>
-					{
-						Global.OnError?.Invoke($"Error occurred while stopping the service [{name}] => {ex.Message}", ex);
-						this.BusinessServices[name].Set(new Dictionary<string, string>
-						{
-							{ "State", "Error" },
-							{ "Error", ex.Message },
-							{ "Stack", ex.StackTrace }
-						});
-						if (sendServiceInfo)
-							this.SendServiceInfo(name, processInfo.Instance?.Arguments, false, false);
-					}
-				);
+			);
 		}
 
 		/// <summary>
@@ -1090,33 +1134,39 @@ namespace net.vieapps.Services.APIGateway
 		void WatchBusinessServices()
 		{
 			var isWatching = (DateTime.Now - this.LastWatch).TotalMinutes >= this.WatchingInterval;
-			var watchingLogs = "";
+			var watchingLogs = new ConcurrentQueue<string>();
 			var svcArgs = this.GetServiceArguments().Replace("/", "/call-");
 			this.BusinessServices.ForEach(kvp =>
 			{
 				var svcInfo = kvp.Value;
+
+				// skip the missed recycle window (the service was not running, the timer was delayed, ...) => move to the next recycle time
+				if (svcInfo.RecycleAt != null && DateTime.Now > svcInfo.RecycleAt.Value.AddSeconds(9))
+				{
+					var missedTime = svcInfo.RecycleAt.Value;
+					svcInfo.RecycleAt = svcInfo.GetNextRecycleTime(missedTime);
+					Global.OnProcess?.Invoke($"The service '{kvp.Key}' missed the recycle window ({missedTime:HH:mm:ss}) => next recycle at {svcInfo.RecycleAt.Value:yyyy/MM/dd HH:mm:ss}");
+				}
+
 				if (svcInfo.Instance != null)
 				{
 					var pid = svcInfo.Instance.ID;
 					var isRecycled = svcInfo.RecycleAt != null && DateTime.Now >= svcInfo.RecycleAt.Value && DateTime.Now <= svcInfo.RecycleAt.Value.AddSeconds(9);
 					if (isRecycled)
-						ExternalProcess.Kill
+					{
+						// move to the next recycle time first (anchored to the current recycle time, no drift; the next ticks in the window will not recycle again)
+						svcInfo.RecycleAt = svcInfo.GetNextRecycleTime(svcInfo.RecycleAt.Value);
+						Global.OnProcess?.Invoke($"Try to recycle the service '{kvp.Key}' [PID: {pid}]");
+
+						// stop the service (send the stop signal, kill when timeout), keep the 'Running' state to let the watcher re-start the service (restart: true)
+						svcInfo.Stop
 						(
-							svcInfo.Instance.Process,
-							_ =>
-							{
-								if (svcInfo.Instance != null && svcInfo.Instance.Process != null)
-								{
-									using (svcInfo.Instance.Process)
-										this.BusinessServices[kvp.Key].Set("State", "Running");
-								}
-								svcInfo.Instance = null;
-								svcInfo.RecycleAt = DateTime.Now.AddHours(svcInfo.RecyclePeriod > 0 ? svcInfo.RecyclePeriod : 24);
-								Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when recycled ({svcInfo.RecycleAt.Value:HH:mm:ss})");
-							},
+							this.StoppingTimeout,
+							true,
+							_ => Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when recycled - next recycle at {svcInfo.RecycleAt.Value:yyyy/MM/dd HH:mm:ss}"),
 							ex => Global.OnError?.Invoke($"Error occurred while recycling the service [{kvp.Key} - PID: {pid}] => {ex.Message}", ex)
 						);
-
+					}
 					else
 					{
 						svcInfo.Watch();
@@ -1126,38 +1176,33 @@ namespace net.vieapps.Services.APIGateway
 							var terminatedByHighMemory = !isRecycled && svcInfo.MemoryThreshold > 0 && svcInfo.MemoryUsage >= svcInfo.MemoryThreshold;
 							if (terminatedByHighCpu || terminatedByHighMemory)
 							{
-								ExternalProcess.Kill
+								svcInfo.Stop
 								(
-									svcInfo.Instance.Process, 
-									_ =>
-									{
-										if (svcInfo.Instance != null && svcInfo.Instance.Process != null)
-										{
-											using (svcInfo.Instance.Process)
-												this.BusinessServices[kvp.Key].Set("State", "Running");
-										}
-										svcInfo.Instance = null;
-										Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when reach threshold ({(terminatedByHighCpu ? $"CPU: {svcInfo.CpuUsage:##0.00}%" : "")}{(terminatedByHighMemory ? $"Memory: {svcInfo.MemoryUsage:###,###,###0}MB" : "")})");
-									}
+									this.StoppingTimeout,
+									true,
+									_ => Global.OnProcess?.Invoke($"The service [{kvp.Key} - PID: {pid}] was terminated when reach threshold ({(terminatedByHighCpu ? $"CPU: {svcInfo.CpuUsage:##0.00}%" : "")}{(terminatedByHighMemory ? $"Memory: {svcInfo.MemoryUsage:###,###,###0}MB" : "")})"),
+									ex => Global.OnError?.Invoke($"Error occurred while terminating the service [{kvp.Key} - PID: {pid}] when reach threshold => {ex.Message}", ex)
 								);
-								watchingLogs += "\r\n" + $"- {kvp.Key} [PID: {pid}] was terminated when reach threshold ({(terminatedByHighCpu ? $"CPU: {svcInfo.CpuUsage:##0.00}%" : "")}{(terminatedByHighMemory ? $"Memory: {svcInfo.MemoryUsage:###,###,###0}MB" : "")})";
+								watchingLogs.Enqueue($"- {kvp.Key} [PID: {pid}] was terminated when reach threshold ({(terminatedByHighCpu ? $"CPU: {svcInfo.CpuUsage:##0.00}%" : "")}{(terminatedByHighMemory ? $"Memory: {svcInfo.MemoryUsage:###,###,###0}MB" : "")})");
 							}
 							else
 							{
 								var upTime = (DateTime.Now - svcInfo.Instance.StartTime.Value).GetElapsedTimes();
-								watchingLogs += "\r\n" + $"- {kvp.Key} [PID: {pid}] - CPU: {svcInfo.CpuUsage:##0.00}% - RAM: {svcInfo.MemoryUsage:###,###,###0}MB - Uptime: {upTime}" + (svcInfo.RecycleAt != null ? $" [Be recycled at: {svcInfo.RecycleAt:HH:mm:ss}]" : "");
+								watchingLogs.Enqueue($"- {kvp.Key} [PID: {pid}] - CPU: {svcInfo.CpuUsage:##0.00}% - RAM: {svcInfo.MemoryUsage:###,###,###0}MB - Uptime: {upTime}" + (svcInfo.RecycleAt != null ? $" [Be recycled at: {svcInfo.RecycleAt:HH:mm:ss}]" : "")	+ (svcInfo.WatchThreshold && svcInfo.MemoryUsage <= 0 ? " [WARNING: cannot read the process info (RAM is 0) => the CPU/RAM thresholds are not working, check the redirection of the standard input/output (must not redirect on Windows)]" : ""));
 							}
 						}
 					}
 				}
-
 				else if ("Running".IsEquals(svcInfo.Get<string>("State")))
 					this.StartBusinessService(kvp.Key, svcArgs);
-			});
+			}, true, null, this.CancellationToken);
 			if (isWatching)
 			{
 				this.LastWatch = DateTime.Now;
-				Global.OnProcess?.Invoke($"Service watcher [{this.BusinessServices.Count}]" + watchingLogs);
+				var logs = $"Service watcher [{this.BusinessServices.Count}]";
+				while (watchingLogs.TryDequeue(out var log))
+					logs += "\r\n" + log;
+				Global.OnProcess?.Invoke(logs);
 			}
 		}
 		#endregion
@@ -1206,70 +1251,6 @@ namespace net.vieapps.Services.APIGateway
 					Global.OnError?.Invoke($"Error occurred while{(this.State == ServiceState.Disconnected ? " re-" : " ")}registering the messaging service => {ex.Message}", ex);
 				}
 		}
-
-		void StartLogFlusher(string arguments = null)
-		{
-			if (string.IsNullOrWhiteSpace(this.ServiceHosting) || !File.Exists($"{this.ServiceHosting}{(this.IsWindows ? ".exe" : "")}"))
-				Global.OnError?.Invoke($"Cannot start logging service. The hosting [{this.ServiceHosting}{(this.IsWindows ? ".exe" : "")}] is not found", null);
-
-			else
-				try
-				{
-					var svcComponent = UtilityService.GetAppSetting("Logs:Service:Component", "net.vieapps.Services.Logs.ServiceComponent,VIEApps.Services.Logs");
-					var svcArguments = $"/svc:{svcComponent} {UtilityService.GetAppSetting("Logs:Service:Arguments", "")} {arguments ?? ""} /agc:r {this.GetServiceArguments().Replace("/", "/call-")} /controller-id:{this.Info.ID}".Trim();
-					this.LogFlusher = ExternalProcess.Start(this.ServiceHosting, svcArguments, (_, __) =>
-					{
-						if (string.IsNullOrWhiteSpace(arguments))
-							Global.OnProcess?.Invoke("The logging service was stopped");
-						this.LogFlusher = null;
-					}, null);
-					if (!string.IsNullOrWhiteSpace(arguments))
-					{
-						Global.OnProcess?.Invoke("The logging service was started");
-						this.LogFlusherTime = DateTime.Now;
-					}
-				}
-				catch (Exception ex)
-				{
-					Global.OnError?.Invoke($"Error occurred while starting the logging service => {ex.Message}", ex);
-				}
-		}
-
-		void StopLogFlusher()
-		{
-			if (this.LogFlusher != null)
-				if (this.IsWindows)
-					try
-					{
-						ExternalProcess.Start(this.LogFlusher.FilePath, this.LogFlusher.Arguments.Replace("/agc:r", "/agc:s"), "").Process.Dispose();
-						Global.OnProcess?.Invoke("The logging service was stopped");
-					}
-					catch (Exception ex)
-					{
-						Global.OnError?.Invoke($"Error occurred while stopping the logging service => {ex.Message}", ex);
-						ExternalProcess.Kill(this.LogFlusher?.Process);
-					}
-					finally
-					{
-						this.LogFlusher = null;
-					}
-				else
-					ExternalProcess.Stop
-					(
-						this.LogFlusher,
-						_ =>
-						{
-							Global.OnProcess?.Invoke($"The logging service was stopped");
-							this.LogFlusher = null;
-						},
-						ex =>
-						{
-							Global.OnError?.Invoke($"Error occurred while stopping the logging service => {ex.Message}", ex);
-							ExternalProcess.Kill(this.LogFlusher?.Process);
-							this.LogFlusher = null;
-						}
-					);
-		}
 		#endregion
 
 		#region Register timers for working with background workers & schedulers
@@ -1291,14 +1272,14 @@ namespace net.vieapps.Services.APIGateway
 			return timer;
 		}
 
-		IDisposable StartTimer(Func<Task> action, int interval, int delay = 0)
+		IDisposable StartTimer(Func<Task> actionAsync, int interval, int delay = 0)
 		{
 			interval = interval < 1 ? 1 : interval;
 			var timer = Observable.Timer(TimeSpan.FromMilliseconds(delay > 0 ? delay : interval * 1000), TimeSpan.FromSeconds(interval)).Subscribe(async _ =>
 			{
 				try
 				{
-					await action().ConfigureAwait(false);
+					await actionAsync().ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -1803,15 +1784,5 @@ namespace net.vieapps.Services.APIGateway
 			=> this.SendServiceInfoAsync(name, args, available, running).Execute();
 		#endregion
 
-		string PrepareTimestamps(string input)
-		{
-			input = input.IsContains("{node-id}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{node-id}", Global.NodeID) : input;
-			input = input.IsContains("{iso-date}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-date}", DateTime.Now.ToString("yyyy-MM-dd")) : input;
-			input = input.IsContains("{iso-time}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time}", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")) : input;
-			input = input.IsContains("{iso-time-seconds}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-seconds}", DateTime.Now.ToString("yyyy.MM.dd.HH.mm.ss")) : input;
-			input = input.IsContains("{iso-time-miliseconds}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-miliseconds}", DateTime.Now.ToString("yyyy.MM.dd.HH.mm.ss.fff")) : input;
-			input = input.IsContains("{iso-time-stamp}") ? input.Replace(StringComparison.OrdinalIgnoreCase, "{iso-time-stamp}", DateTime.Now.ToUnixTimestamp().ToString()) : input;
-			return input;
-		}
 	}
 }

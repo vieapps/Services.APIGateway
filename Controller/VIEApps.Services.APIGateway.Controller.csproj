@@ -1,13 +1,18 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net11.0;netstandard2.0</TargetFrameworks>
+		<TargetFrameworks>net11.0</TargetFrameworks>
 		<Features>$(Features);runtime-async=on</Features>
 		<WarningLevel>3</WarningLevel>
 		<NoWarn>1573,1591,IDE0074,NU1605,NU1701</NoWarn>
-		<DocumentationFile>bin/$(Configuration)/$(TargetFramework)/VIEApps.Services.APIGateway.Controller.xml</DocumentationFile>
+		<OutputType>Exe</OutputType>
+		<GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+		<ServerGarbageCollection>true</ServerGarbageCollection>
+		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+		<InvariantGlobalization>false</InvariantGlobalization>
 		<RootNamespace>net.vieapps.Services.APIGateway</RootNamespace>
-		<AssemblyName>VIEApps.Services.APIGateway.Controller</AssemblyName>
+		<StartupObject>net.vieapps.Services.APIGateway.Program</StartupObject>
+		<AssemblyName>VIEApps.Services.APIGateway</AssemblyName>
 		<AssemblyTitle>VIEApps NGX API Gateway</AssemblyTitle>
 		<Authors>VIEApps.net</Authors>
 		<Company>VIEApps.net</Company>
@@ -23,11 +28,26 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<Content Include="app.linux-x64.config">
+			<DependentUpon>app.config</DependentUpon>
+		</Content>
+		<Content Include="app.osx-x64.config">
+			<DependentUpon>app.config</DependentUpon>
+		</Content>
+		<Content Include="app.osx-arm64.config">
+			<DependentUpon>app.config</DependentUpon>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\..\Base.Libs\VIEApps.Services.Base.Libs.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.1" />
+		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.2" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.*" />
+		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.*" />
+		<PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.*" />
 	</ItemGroup>
 
 </Project>

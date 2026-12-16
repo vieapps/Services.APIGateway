@@ -23,19 +23,20 @@ namespace net.vieapps.Services.APIGateway
 			{
 				// Web Socket
 				if (context.WebSockets.IsWebSocketRequest)
-					await Task.WhenAll
-					(
-						Global.IsVisitLogEnabled ? context.WriteLogsAsync(Global.Logger, "WebSocketAPIs", $"Wrap a WebSocket connection successful\r\n- Endpoint: {context.GetRemoteIPAddress()}:{context.Connection.RemotePort}\r\n- URI: {context.GetRequestUri()}{(Global.IsDebugLogEnabled ? $"\r\n- Headers:\r\n\t{context.Request.Headers.Select(kvp => $"{kvp.Key}: {kvp.Value}").Join("\r\n\t")}" : "")}") : Task.CompletedTask,
-						APIGateway.WebSocketAPIs.WrapWebSocketAsync(context)
-					).ConfigureAwait(false);
+				{
+					if (Global.IsVisitLogEnabled)
+						context.WriteServiceLog(Global.Logger, "WebSocketAPIs", $"Wrap a WebSocket connection successful\r\n- Endpoint: {context.GetRemoteIPAddress()}:{context.Connection.RemotePort}\r\n- URI: {context.GetRequestUri()}{(Global.IsDebugLogEnabled ? $"\r\n- Headers:\r\n\t{context.Request.Headers.Select(kvp => $"{kvp.Key}: {kvp.Value}").Join("\r\n\t")}" : "")}");
+					await APIGateway.WebSocketAPIs.WrapWebSocketAsync(context).ConfigureAwait(false);
+				}
 
 				// Event Stream (Server Sent Event)
 				else if (context.IsEventStreamRequest())
-					await Task.WhenAll
-					(
-						Global.IsVisitLogEnabled ? context.WriteLogsAsync(Global.Logger, "WebSocketAPIs", $"Wrap an EventStream connection successful\r\n- Endpoint: {context.GetRemoteIPAddress()}:{context.Connection.RemotePort}\r\n- URI: {context.GetRequestUri()}{(Global.IsDebugLogEnabled ? $"\r\n- Headers:\r\n\t{context.Request.Headers.Select(kvp => $"{kvp.Key}: {kvp.Value}").Join("\r\n\t")}" : "")}") : Task.CompletedTask,
-						APIGateway.WebSocketAPIs.WrapEventStreamAsync(context)
-					).ConfigureAwait(false);
+				{
+					if (Global.IsVisitLogEnabled)
+						context.WriteServiceLog(Global.Logger, "WebSocketAPIs", $"Wrap an EventStream connection successful\r\n- Endpoint: {context.GetRemoteIPAddress()}:{context.Connection.RemotePort}\r\n- URI: {context.GetRequestUri()}{(Global.IsDebugLogEnabled ? $"\r\n- Headers:\r\n\t{context.Request.Headers.Select(kvp => $"{kvp.Key}: {kvp.Value}").Join("\r\n\t")}" : "")}");
+					await APIGateway.WebSocketAPIs.WrapEventStreamAsync(context).ConfigureAwait(false);
+
+				}
 
 				// HTTP
 				else

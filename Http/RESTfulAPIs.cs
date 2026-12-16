@@ -209,7 +209,7 @@ namespace net.vieapps.Services.APIGateway
 				}
 				catch (Exception ex)
 				{
-					await context.WriteLogsAsync(RESTfulAPIs.Logger, "RESTfulAPIs", $"Error occurred while parsing body of the request => {ex.Message}", ex).ConfigureAwait(false);
+					context.WriteServiceLog(RESTfulAPIs.Logger, "RESTfulAPIs", $"Error occurred while parsing body of the request => {ex.Message}", ex);
 				}
 
 			else if (requestInfo.Verb.IsEquals("GET") && requestInfo.Query.Remove("x-body", out var encodedBody))
@@ -219,7 +219,7 @@ namespace net.vieapps.Services.APIGateway
 				}
 				catch (Exception ex)
 				{
-					await context.WriteLogsAsync(RESTfulAPIs.Logger, "RESTfulAPIs", $"Error occurred while parsing body of the 'x-body' parameter => {ex.Message}", ex).ConfigureAwait(false);
+					context.WriteServiceLog(RESTfulAPIs.Logger, "RESTfulAPIs", $"Error occurred while parsing body of the 'x-body' parameter => {ex.Message}", ex);
 				}
 
 			// verify captcha
@@ -239,7 +239,7 @@ namespace net.vieapps.Services.APIGateway
 			if (isAccountProccessed || "otp".IsEquals(requestInfo.ObjectName))
 				try
 				{
-					requestInfo.PrepareAccountRelated((msg, ex) => context.WriteLogs(RESTfulAPIs.Logger, "RESTfulAPIs", msg, ex, Global.ServiceName, LogLevel.Error, requestInfo.CorrelationID));
+					requestInfo.PrepareAccountRelated((msg, ex) => context.WriteServiceLog(RESTfulAPIs.Logger, "RESTfulAPIs", msg, ex, Global.ServiceName, LogLevel.Error, requestInfo.CorrelationID));
 				}
 				catch (Exception ex)
 				{
@@ -314,7 +314,7 @@ namespace net.vieapps.Services.APIGateway
 							["Query"] = requestInfo.Query.ToJObject(),
 							["Body"] = requestInfo.BodyAsJson
 						};
-						await context.WriteLogsAsync(RESTfulAPIs.Logger, "WebHooks", $"Got a testing web-hook message [{requestInfo.GetHeaderParameter("x-webhook-uri")}] {response}").ConfigureAwait(false);
+						context.WriteServiceLog(RESTfulAPIs.Logger, "WebHooks", $"Got a testing web-hook message [{requestInfo.GetHeaderParameter("x-webhook-uri")}] {response}");
 						await context.WriteAsync(response, cts.Token).ConfigureAwait(false);
 					}
 					else
@@ -333,10 +333,10 @@ namespace net.vieapps.Services.APIGateway
 							}
 							catch (Exception ex)
 							{
-								await context.WriteLogsAsync(RESTfulAPIs.Logger, "WebHooks", $"Error occurred while processing a web-hook message => {ex.Message}", ex).ConfigureAwait(false);
+								context.WriteServiceLog(RESTfulAPIs.Logger, "WebHooks", $"Error occurred while processing a web-hook message => {ex.Message}", ex);
 							}
 						else
-							webhook.Execute(ex => Global.WriteLogsAsync(RESTfulAPIs.Logger, "WebHooks", $"Error occurred while processing a web-hook message => {ex.Message}", ex, Global.ServiceName, LogLevel.Error, requestInfo.CorrelationID));
+							webhook.Execute(ex => Global.WriteServiceLog(RESTfulAPIs.Logger, "WebHooks", $"Error occurred while processing a web-hook message => {ex.Message}", ex, Global.ServiceName, LogLevel.Error, requestInfo.CorrelationID));
 
 						if (!string.IsNullOrWhiteSpace(contentType) && !"application/json".IsEquals(contentType) && !string.IsNullOrWhiteSpace(contentBody))
 							await context.WriteAsync(contentType, response.Get<string>("Cache-Control"), contentBody.ToBytes(), stopwatch, cts.Token).ConfigureAwait(false);
@@ -649,7 +649,7 @@ namespace net.vieapps.Services.APIGateway
 						{
 							var ex = new InvalidSessionException("Session is invalid (The session is not issued by the system)");
 							if (Global.IsDebugResultsEnabled)
-								await context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications", $"{ex.Message} => Registered: {registered} - Requested (encrypted): {requested}", ex);
+								context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications", $"{ex.Message} => Registered: {registered} - Requested (encrypted): {requested}", ex);
 							throw ex;
 						}
 
@@ -658,7 +658,7 @@ namespace net.vieapps.Services.APIGateway
 						{
 							var ex = new InvalidSessionException("Session is invalid (The session is not issued by the system)");
 							if (Global.IsDebugResultsEnabled)
-								await context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications", $"{ex.Message} => Current: {requestInfo.Session.SessionID} - Requested (decrypted): {requested}", ex);
+								context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications", $"{ex.Message} => Current: {requestInfo.Session.SessionID} - Requested (decrypted): {requested}", ex);
 							throw ex;
 						}
 
@@ -673,17 +673,15 @@ namespace net.vieapps.Services.APIGateway
 					// response
 					var response = requestInfo.Session.GetSessionJson();
 					context.UpdateServerTiming("ngxRegister", stopwatch.ElapsedMilliseconds);
-					await Task.WhenAll
-					(
-						context.WriteAsync(response, cancellationToken),
-						Global.IsDebugResultsEnabled ? context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications",
+					await context.WriteAsync(response, cancellationToken).ConfigureAwait(false);
+					if (Global.IsDebugResultsEnabled)
+						context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 						[
 							$"Successfully process request of session (registration of anonymous user)",
 							$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 							$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 							$"- Execution times: {context.GetExecutionTimes()}"
-						]) : Task.CompletedTask
-					).ConfigureAwait(false);
+						]);
 				}
 				catch (Exception ex)
 				{
@@ -713,17 +711,15 @@ namespace net.vieapps.Services.APIGateway
 					// response
 					var response = requestInfo.GetSessionJson();
 					context.UpdateServerTiming("ngxAuthenticate", stopwatch.ElapsedMilliseconds);
-					await Task.WhenAll
-					(
-						context.WriteAsync(response, cancellationToken),
-						!Global.IsDebugResultsEnabled ? Task.CompletedTask : context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications",
+					await context.WriteAsync(response, cancellationToken).ConfigureAwait(false);
+					if (Global.IsDebugResultsEnabled)
+						context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 						[
 							$"Successfully process request of session (registration of authenticated user)",
 							$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 							$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 							$"- Execution times: {context.GetExecutionTimes()}"
-						])
-					).ConfigureAwait(false);
+						]);
 				}
 				catch (Exception ex)
 				{
@@ -810,15 +806,16 @@ namespace net.vieapps.Services.APIGateway
 				await Task.WhenAll
 				(
 					context.WriteAsync(response, cancellationToken),
-					Global.Cache.RemoveAsync($"Attempt#{context.GetRemoteIPAddress()}", cancellationToken),
-					Global.IsDebugResultsEnabled ? context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications",
+					Global.Cache.RemoveAsync($"Attempt#{context.GetRemoteIPAddress()}", cancellationToken)
+				).ConfigureAwait(false);
+				if (Global.IsDebugResultsEnabled)
+					context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 					[
 						$"Successfully process request of session (log-in)",
 						$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Execution times: {context.GetExecutionTimes()}"
-					]) : Task.CompletedTask
-				).ConfigureAwait(false);
+					]);
 			}
 			catch (Exception ex)
 			{
@@ -895,15 +892,16 @@ namespace net.vieapps.Services.APIGateway
 				await Task.WhenAll
 				(
 					context.WriteAsync(response, cancellationToken),
-					Global.Cache.RemoveAsync($"Attempt#{context.GetRemoteIPAddress()}", cancellationToken),
-					Global.IsDebugResultsEnabled ? context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications",
+					Global.Cache.RemoveAsync($"Attempt#{context.GetRemoteIPAddress()}", cancellationToken)
+				).ConfigureAwait(false);
+				if (Global.IsDebugResultsEnabled)
+					context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 					[
 						$"Successfully process request of session (OTP validation)",
 						$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Execution times: {context.GetExecutionTimes()}"
-					]) : Task.CompletedTask
-				).ConfigureAwait(false);
+					]);
 			}
 			catch (Exception ex)
 			{
@@ -962,17 +960,15 @@ namespace net.vieapps.Services.APIGateway
 
 				// response
 				context.UpdateServerTiming("ngxLogOut", stopwatch.ElapsedMilliseconds);
-				await Task.WhenAll
-				(
-					context.WriteAsync(response, cancellationToken),
-					!Global.IsDebugResultsEnabled ? Task.CompletedTask : context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications", 
+				await context.WriteAsync(response, cancellationToken).ConfigureAwait(false);
+				if (Global.IsDebugResultsEnabled)
+					context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 					[
 						$"Successfully process request of session (sign-out)",
 						$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Execution times: {context.GetExecutionTimes()}"
-					])
-				).ConfigureAwait(false);
+					]);
 			}
 			catch (Exception ex)
 			{
@@ -1008,17 +1004,15 @@ namespace net.vieapps.Services.APIGateway
 				// response
 				response = requestInfo.GetSessionJson();
 				context.UpdateServerTiming("ngxActivate", stopwatch.ElapsedMilliseconds);
-				await Task.WhenAll
-				(
-					context.WriteAsync(response, cancellationToken),
-					!Global.IsDebugResultsEnabled ? Task.CompletedTask : context.WriteLogsAsync(RESTfulAPIs.Logger, "Authentications",
+				await context.WriteAsync(response, cancellationToken).ConfigureAwait(false);
+				if (Global.IsDebugResultsEnabled)
+					context.WriteServiceLog(RESTfulAPIs.Logger, "Authentications",
 					[
 						$"Successfully process request of session (activation)",
 						$"- Request: {requestInfo.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Response: {response.ToJson().ToString(RESTfulAPIs.JsonFormat)}",
 						$"- Execution times: {context.GetExecutionTimes()}"
-					])
-				).ConfigureAwait(false);
+					]);
 			}
 			catch (Exception ex)
 			{
@@ -1044,17 +1038,17 @@ namespace net.vieapps.Services.APIGateway
 			try
 			{
 				if (Global.IsDebugResultsEnabled)
-					await context.WriteLogsAsync(developerID, appID, RESTfulAPIs.Logger, "Sync", [$"Start call service for synchronizing {requestInfo.Verb} {requestInfo.GetURI()} - {requestInfo.Session.AppName} ({requestInfo.Session.AppMode.ToLower()} app) - {requestInfo.Session.AppPlatform} @ {requestInfo.Session.IP}"], null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID);
+					context.WriteServiceLog(RESTfulAPIs.Logger, developerID, appID, "Sync", [$"Start call service for synchronizing {requestInfo.Verb} {requestInfo.GetURI()} - {requestInfo.Session.AppName} ({requestInfo.Session.AppMode.ToLower()} app) - {requestInfo.Session.AppPlatform} @ {requestInfo.Session.IP}"], null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID);
 
 				callingWatch = Stopwatch.StartNew();
 				var json = await requestInfo.SyncAsync(cancellationToken).ConfigureAwait(false);
 				callingWatch.Stop();
 
 				if (Global.IsDebugResultsEnabled)
-					await context.WriteLogsAsync(developerID, appID, RESTfulAPIs.Logger, "Sync", ["Call service for synchronizing successful" + "\r\n" +
+					context.WriteServiceLog(RESTfulAPIs.Logger, developerID, appID, "Sync", ["Call service for synchronizing successful" + "\r\n" +
 						$"- Request: {requestInfo.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}" + "\r\n" +
 						$"- Response: {json?.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}"]
-					, null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID).ConfigureAwait(false);
+					, null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID);
 
 				return json;
 			}
@@ -1067,10 +1061,10 @@ namespace net.vieapps.Services.APIGateway
 					callingWatch.Stop();
 
 					if (Global.IsDebugResultsEnabled)
-						await context.WriteLogsAsync(developerID, appID, RESTfulAPIs.Logger, "Sync", ["Re-call service for synchronizing successful" + "\r\n" +
+						context.WriteServiceLog(RESTfulAPIs.Logger, developerID, appID, "Sync", ["Re-call service for synchronizing successful" + "\r\n" +
 							$"- Request: {requestInfo.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}" + "\r\n" +
 							$"- Response: {json?.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}"]
-						, null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID).ConfigureAwait(false);
+						, null, Global.ServiceName, LogLevel.Information, requestInfo.CorrelationID);
 
 					return json;
 				}
@@ -1089,7 +1083,7 @@ namespace net.vieapps.Services.APIGateway
 			{
 				overallWatch.Stop();
 				if (Global.IsDebugResultsEnabled)
-					await context.WriteLogsAsync(developerID, appID, RESTfulAPIs.Logger, "Sync", [$"Call service for synchronizing finished in {callingWatch.GetElapsedTimes()} - Overall: {overallWatch.GetElapsedTimes()}"], exception, Global.ServiceName, exception == null ? LogLevel.Information : LogLevel.Error, requestInfo.CorrelationID, exception == null ? null : $"Request: {requestInfo.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}").ConfigureAwait(false);
+					context.WriteServiceLog(RESTfulAPIs.Logger, developerID, appID, "Sync", [$"Call service for synchronizing finished in {callingWatch.GetElapsedTimes()} - Overall: {overallWatch.GetElapsedTimes()}"], exception, Global.ServiceName, exception == null ? LogLevel.Information : LogLevel.Error, requestInfo.CorrelationID, exception == null ? null : $"Request: {requestInfo.ToString(Global.IsDebugLogEnabled ? Formatting.Indented : Formatting.None)}");
 			}
 		}
 		#endregion
@@ -1113,14 +1107,14 @@ namespace net.vieapps.Services.APIGateway
 			});
 			var body = requestInfo.Verb.IsEquals("POST") || requestInfo.Verb.IsEquals("PUT") || requestInfo.Verb.IsEquals("PATCH") ? requestInfo.Body : null;
 			if (Global.IsDebugLogEnabled)
-				await Global.WriteLogsAsync("Http.Forwards", $"Forward the request to a remote service [{requestInfo.Verb}: {endpointURL}]\r\n- IP: {requestInfo.Session.IP}\r\n- Headers:\r\n\t{headers.ToString("\r\n\t", kvp => $"{kvp.Key}: {kvp.Value}")}\r\n- Body: {body ?? "None"}").ConfigureAwait(false);
+				Global.WriteServiceLog("Http.Forwards", $"Forward the request to a remote service [{requestInfo.Verb}: {endpointURL}]\r\n- IP: {requestInfo.Session.IP}\r\n- Headers:\r\n\t{headers.ToString("\r\n\t", kvp => $"{kvp.Key}: {kvp.Value}")}\r\n- Body: {body ?? "None"}");
 
 			using var webResponse = await new Uri(endpointURL).SendHttpRequestAsync(requestInfo.Verb, headers, body, RESTfulAPIs.ServiceForwardersTimeout, cancellationToken).ConfigureAwait(false);
 			body = await webResponse.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
 			var response = await forwarder.NormalizeAsync(requestInfo, body.ToJson(), cancellationToken).ConfigureAwait(false);
 			if (Global.IsDebugLogEnabled)
-				await Global.WriteLogsAsync("Http.Forwards", $"Forwarding request is completed - Execution times: {stopwatch.GetElapsedTimes()}\r\n- Response: {response.ToString(RESTfulAPIs.JsonFormat)}").ConfigureAwait(false);
+				Global.WriteServiceLog("Http.Forwards", $"Forwarding request is completed - Execution times: {stopwatch.GetElapsedTimes()}\r\n- Response: {response.ToString(RESTfulAPIs.JsonFormat)}");
 			return response;
 		}
 

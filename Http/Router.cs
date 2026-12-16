@@ -46,7 +46,7 @@ namespace net.vieapps.Services.APIGateway
 					(
 						"messages.services.apigateway",
 						message => Global.NodeID.IsEquals(message.ExcludedNodeID) ? Task.CompletedTask : RESTfulAPIs.ProcessInterCommunicateMessageAsync(message),
-						exception => Global.WriteLogsAsync(WebSocketAPIs.Logger, "Http.Updates", $"Error occurred while fetching an inter-communicating message => {exception.Message}", exception)
+						exception => Global.WriteServiceLog(WebSocketAPIs.Logger, "Http.Updates", $"Error occurred while fetching an inter-communicating message => {exception.Message}", exception)
 					);
 				},
 				async (sender, arguments) =>

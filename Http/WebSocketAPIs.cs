@@ -47,14 +47,14 @@ namespace net.vieapps.Services.APIGateway
 			(
 				"messages.update",
 				context.PushAsync,
-				exception => Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"[SSE] Updating message => {exception.Message}", exception)
+				exception => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"[SSE] Updating message => {exception.Message}", exception)
 			);
 
 			var communicator = Services.Router.IncomingChannel.Subscribe<CommunicateMessage>
 			(
 				"messages.services.apigateway",
 				context.CommunicateAsync,
-				exception => Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"[SSE] Communicating message => {exception.Message}", exception)
+				exception => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"[SSE] Communicating message => {exception.Message}", exception)
 			);
 
 			session.SendSessionState("Users", "CONNECT /session");
@@ -62,7 +62,7 @@ namespace net.vieapps.Services.APIGateway
 			context.SetItem("AccountInfo", account);
 			context.SetItem("LocationInfo", location);
 			if (Global.IsVisitLogEnabled)
-				await context.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (EventStream) was established\r\n{GetConnectionInfo(null, context)}").ConfigureAwait(false);
+				context.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (EventStream) was established\r\n{GetConnectionInfo(null, context)}");
 
 			while (!cts.IsCancellationRequested)
 				try
@@ -80,7 +80,7 @@ namespace net.vieapps.Services.APIGateway
 			session.SendSessionState("Users", "DISCONNECT /session", false, true, true);
 
 			if (Global.IsVisitLogEnabled)
-				await context.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (EventStream) was disconnected\r\n{GetConnectionInfo(null, context)}\r\n- Served times: {time.GetElapsedTimes()}").ConfigureAwait(false);
+				context.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (EventStream) was disconnected\r\n{GetConnectionInfo(null, context)}\r\n- Served times: {time.GetElapsedTimes()}");
 		}
 
 		public static Task WrapWebSocketAsync(this HttpContext context)
@@ -97,7 +97,7 @@ namespace net.vieapps.Services.APIGateway
 		public static Components.WebSockets.WebSocket WebSocket { get; } = new(Components.Utility.Logger.GetLoggerFactory(), Global.CancellationToken)
 		{
 			KeepAliveInterval = TimeSpan.FromSeconds(Int32.TryParse(UtilityService.GetAppSetting("Proxy:KeepAliveInterval", "45"), out var interval) ? interval : 45),
-			OnError = (websocket, exception) => Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Got an error while processing => {exception.Message} ({websocket?.ID} {websocket?.RemoteEndPoint})", exception).Execute(),
+			OnError = (websocket, exception) => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Got an error while processing => {exception.Message} ({websocket?.ID} {websocket?.RemoteEndPoint})", exception),
 			OnConnectionEstablished = websocket => (websocket == null ? Task.CompletedTask : websocket.PrepareAsync()).Execute(),
 			OnConnectionBroken = websocket => (websocket == null ? Task.CompletedTask : websocket.DisconnectAsync()).Execute(),
 			OnMessageReceived = (websocket, result, data) => (websocket == null ? Task.CompletedTask : websocket.ProcessAsync(result, data)).Execute()
@@ -141,23 +141,21 @@ namespace net.vieapps.Services.APIGateway
 				websocket.Set("Updater", Services.Router.IncomingChannel.Subscribe<UpdateMessage>(
 					"messages.update",
 					websocket.PushAsync,
-					exception => Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"[WS] Updating message => {exception.Message}", exception)
+					exception => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"[WS] Updating message => {exception.Message}", exception)
 				));
 
 				// subscribe a communicator to update related information
 				websocket.Set("Communicator", Services.Router.IncomingChannel.Subscribe<CommunicateMessage>(
 					"messages.services.apigateway",
 					websocket.CommunicateAsync,
-					exception => Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"[WS] Communicating message => {exception.Message}", exception)
+					exception => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"[WS] Communicating message => {exception.Message}", exception)
 				));
 
 				// final
 				websocket.SetStatus("Authenticated".IsEquals(websocket.GetStatus()) ? "Authenticated" : "Connected");
-				await Task.WhenAll
-				(
-					websocket.SendAsync(new UpdateMessage { Type = "Ping" }, null, correlationID, true),
-					Global.IsVisitLogEnabled ? Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (WebSocket) was established\r\n{websocket.GetConnectionInfo()}\r\n- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID) : Task.CompletedTask
-				).ConfigureAwait(false);
+				await websocket.SendAsync(new UpdateMessage { Type = "Ping" }, null, correlationID, true).ConfigureAwait(false);
+				if (Global.IsVisitLogEnabled)
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (WebSocket) was established\r\n{websocket.GetConnectionInfo()}\r\n- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID);
 			}
 			catch (Exception ex)
 			{
@@ -182,7 +180,7 @@ namespace net.vieapps.Services.APIGateway
 					}
 					catch (Exception ex)
 					{
-						await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while disposing updater: {session?.ToJson()?.ToString(Global.IsDebugResultsEnabled ? Formatting.Indented : Formatting.None)}", ex, Global.ServiceName, LogLevel.Error, correlationID).ConfigureAwait(false);
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while disposing updater: {session?.ToJson()?.ToString(Global.IsDebugResultsEnabled ? Formatting.Indented : Formatting.None)}", ex, Global.ServiceName, LogLevel.Error, correlationID);
 					}
 
 				// remove the communicator
@@ -193,14 +191,14 @@ namespace net.vieapps.Services.APIGateway
 					}
 					catch (Exception ex)
 					{
-						await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while disposing communicator: {session?.ToJson()?.ToString(Global.IsDebugResultsEnabled ? Formatting.Indented : Formatting.None)}", ex, Global.ServiceName, LogLevel.Error, correlationID).ConfigureAwait(false);
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while disposing communicator: {session?.ToJson()?.ToString(Global.IsDebugResultsEnabled ? Formatting.Indented : Formatting.None)}", ex, Global.ServiceName, LogLevel.Error, correlationID);
 					}
 
 				// session state
 				session?.SendSessionState("Users", "DISCONNECT /session", false, true, true);
 
 				if (Global.IsVisitLogEnabled)
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (WebSocket) was disconnected\r\n{websocket.GetConnectionInfo(session)}\r\n- Served times: {websocket.Timestamp.GetElapsedTimes()}", null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs (WebSocket) was disconnected\r\n{websocket.GetConnectionInfo(session)}\r\n- Served times: {websocket.Timestamp.GetElapsedTimes()}", null, Global.ServiceName, LogLevel.Information, correlationID);
 			}
 			catch { }
 		}
@@ -235,11 +233,8 @@ namespace net.vieapps.Services.APIGateway
 				var session = websocket.GetSession();
 				if (session == null)
 				{
-					await Task.WhenAll
-					(
-						Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"No session is attached - Request: {requestMsg}", null, Global.ServiceName, LogLevel.Critical, correlationID),
-						WebSocketAPIs.WebSocket.CloseWebSocketAsync(websocket, WebSocketCloseStatus.PolicyViolation, "No session")
-					).ConfigureAwait(false);
+					await WebSocketAPIs.WebSocket.CloseWebSocketAsync(websocket, WebSocketCloseStatus.PolicyViolation, "No session").ConfigureAwait(false);
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"No session is attached - Request: {requestMsg}", null, Global.ServiceName, LogLevel.Critical, correlationID);
 					return;
 				}
 
@@ -257,11 +252,11 @@ namespace net.vieapps.Services.APIGateway
 						objectIdentity = $"/{objectIdentity}";
 					else
 						objectIdentity = "";
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 						$"Request starting {verb} " + $"/{serviceName.ToLower()}{(string.IsNullOrWhiteSpace(objectName) ? "" : $"/{objectName.ToLower()}")}{objectIdentity}".ToLower() + (query.TryGetValue("x-request", out var xrequest) ? $"?x-request={xrequest}" : "") + " HTTPWS/1.1" + " \r\n" +
 						$"- App: {session.AppName ?? "Unknown"} @ {session.AppPlatform ?? "Unknown"} [{session.AppAgent ?? "Unknown"}]" + " \r\n" +
 						$"- WebSocket: {websocket.ID} @ {websocket.RemoteEndPoint}"
-					, null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+					, null, Global.ServiceName, LogLevel.Information, correlationID);
 				}
 
 				// process requests of a session
@@ -351,21 +346,20 @@ namespace net.vieapps.Services.APIGateway
 						}
 
 					else
-						await Task.WhenAll
-						(
-							Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
-								$"Session is not authenticated" + "\r\n" +
-								$"{websocket.GetConnectionInfo(session)}" + "\r\n" +
-								$"- Status: {websocket.GetStatus()}"
-							, null, Global.ServiceName, LogLevel.Critical, correlationID),
-							WebSocketAPIs.WebSocket.CloseWebSocketAsync(websocket, WebSocketCloseStatus.PolicyViolation, "Need to authenticate the session")
-						).ConfigureAwait(false);
+					{
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
+							$"Session is not authenticated" + "\r\n" +
+							$"{websocket.GetConnectionInfo(session)}" + "\r\n" +
+							$"- Status: {websocket.GetStatus()}"
+						, null, Global.ServiceName, LogLevel.Critical, correlationID);
+						await WebSocketAPIs.WebSocket.CloseWebSocketAsync(websocket, WebSocketCloseStatus.PolicyViolation, "Need to authenticate the session").ConfigureAwait(false);
+					}
 				}
 
 				// visit logs
 				stopwatch.Stop();
 				if (Global.IsVisitLogEnabled)
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Request finished in {stopwatch.GetElapsedTimes()}", null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Request finished in {stopwatch.GetElapsedTimes()}", null, Global.ServiceName, LogLevel.Information, correlationID);
 			}
 			catch { }
 		}
@@ -398,21 +392,21 @@ namespace net.vieapps.Services.APIGateway
 					["Data"] = message.Data
 				}.ToString(Formatting.None).ToBytes(), true, Global.CancellationToken).ConfigureAwait(false);
 				if (Global.IsDebugLogEnabled)
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 						$"Successfully broadcast a message to all connected devices" + "\r\n" +
 						$"- Type: {message.Type}" + "\r\n" +
 						$"- Message: {message.Data?.ToString(RESTfulAPIs.JsonFormat)}"
-					, null, Global.ServiceName, LogLevel.Debug).ConfigureAwait(false);
+					, null, Global.ServiceName, LogLevel.Debug);
 			}
 			catch (ObjectDisposedException) { }
 			catch (OperationCanceledException) { }
 			catch (Exception ex)
 			{
-				await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+				Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 					$"Error occurred while broadcasting a message to all connected devices => {ex.Message}" + "\r\n" +
 					$"- Type: {message.Type}" + "\r\n" +
 					$"- Message: {message.ToJson().ToString(RESTfulAPIs.JsonFormat)}"
-				, ex, Global.ServiceName, LogLevel.Error).ConfigureAwait(false);
+				, ex, Global.ServiceName, LogLevel.Error);
 			}
 		}
 
@@ -466,11 +460,8 @@ namespace net.vieapps.Services.APIGateway
 				message["NodeID"] = Global.NodeID;
 
 				// send & write logs
-				await Task.WhenAll
-				(
-					websocket.SendAsync(message, Global.CancellationToken),
-					Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", msg ?? exception.Message, exception, Global.ServiceName, LogLevel.Error, correlationID, string.IsNullOrWhiteSpace(additionalMsg) ? null : $"{additionalMsg}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}")
-				).ConfigureAwait(false);
+				await websocket.SendAsync(message, Global.CancellationToken).ConfigureAwait(false);
+				Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", msg ?? exception.Message, exception, Global.ServiceName, LogLevel.Error, correlationID, string.IsNullOrWhiteSpace(additionalMsg) ? null : $"{additionalMsg}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}");
 			}
 			catch (ObjectDisposedException) { }
 			catch (OperationCanceledException) { }
@@ -521,21 +512,21 @@ namespace net.vieapps.Services.APIGateway
 						}.ToString(Formatting.None), $"esm-{context.SetItem("EventMessagesCounter", context.TryGetItem("EventMessagesCounter", out int counter) ? counter + 1 : 1)}").ConfigureAwait(false);
 
 					if (Global.IsDebugLogEnabled)
-						await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 							$"Successfully push a message to the device ({message.DeviceID})" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 							$"- Type: {message.Type}" + "\r\n" +
 							$"- Message: {message.Data?.ToString(RESTfulAPIs.JsonFormat)}"
-						, null, Global.ServiceName, LogLevel.Information).ConfigureAwait(false);
+						, null, Global.ServiceName, LogLevel.Information);
 				}
 				catch (ObjectDisposedException) { }
 				catch (OperationCanceledException) { }
 				catch (Exception ex)
 				{
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 						$"Error occurred while pushing a message to the device ({message.DeviceID}) => {ex.Message}" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 						$"- Type: {message.Type}" + "\r\n" +
 						$"- Message: {message.ToJson().ToString(RESTfulAPIs.JsonFormat)}"
-					, ex, Global.ServiceName, LogLevel.Error).ConfigureAwait(false);
+					, ex, Global.ServiceName, LogLevel.Error);
 				}
 		}
 
@@ -577,11 +568,11 @@ namespace net.vieapps.Services.APIGateway
 						}
 
 						if (Global.IsDebugLogEnabled)
-							await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+							Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 								$"Successfully process an inter-communicate message (patch session - {message.Data.Get<string>("SessionID")} => {session.SessionID})" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 								$"- Type: {message.Type}" + "\r\n" +
 								$"- Message: {message.Data.ToString(Formatting.None)}"
-							, null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+							, null, Global.ServiceName, LogLevel.Information, correlationID);
 					}
 
 					// update the session with new users' privileges => new access token
@@ -596,11 +587,11 @@ namespace net.vieapps.Services.APIGateway
 							DeviceID = session.DeviceID
 						}.PushAsync(websocket, context);
 						if (Global.IsDebugLogEnabled)
-							await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+							Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 								$"Successfully process an inter-communicate message (update session)" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 								$"- Type: {message.Type}" + "\r\n" +
 								$"- Message: {message.Data.ToString(Formatting.None)}"
-							, null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+							, null, Global.ServiceName, LogLevel.Information, correlationID);
 					}
 
 					// revoke a session => tell client to log-out and register new session
@@ -617,22 +608,22 @@ namespace net.vieapps.Services.APIGateway
 							Data = session.GetSessionJson()
 						}.Send();
 						if (Global.IsDebugLogEnabled)
-							await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+							Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 								$"Successfully process an inter-communicate message (revoke session)" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 								$"- Type: {message.Type}" + "\r\n" +
 								$"- Message: {message.Data.ToString(Formatting.None)}"
-							, null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+							, null, Global.ServiceName, LogLevel.Information, correlationID);
 					}
 				}
 				catch (ObjectDisposedException) { }
 				catch (OperationCanceledException) { }
 				catch (Exception ex)
 				{
-					await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
+					Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
 						$"Error occurred while processing an inter-communicate message => {ex.Message}" + "\r\n" + GetConnectionInfo(websocket, context) + "\r\n" +
 						$"- Type: {message.Type}" + "\r\n" +
 						$"- Message: {message.ToJson().ToString(RESTfulAPIs.JsonFormat)}"
-					, ex, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+					, ex, Global.ServiceName, LogLevel.Information, correlationID);
 				}
 		}
 
@@ -666,7 +657,7 @@ namespace net.vieapps.Services.APIGateway
 					if ("Authenticated".IsEquals(websocket.GetStatus()) && session.User != null && session.User.IsAuthenticated)
 					{
 						if (Global.IsVisitLogEnabled)
-							await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs was authenticated" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+							Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs was authenticated" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID);
 						return;
 					}
 
@@ -696,11 +687,10 @@ namespace net.vieapps.Services.APIGateway
 					// update status
 					websocket.Set("Token", JSONWebToken.DecodeAsJson(appToken, Global.JWTKey));
 					websocket.SetStatus("Authenticated");
-					await Task.WhenAll
-					(
-						Global.IsVisitLogEnabled ? Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs was authenticated" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID) : Task.CompletedTask,
-						Global.IsDebugLogEnabled ? Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Successfully authenticate the session" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Request: {requestObj.ToJson().ToString(Formatting.None)}" + "\r\n" + $"- Session: {session.ToJson().ToString(Formatting.None)}", null, Global.ServiceName, LogLevel.Information, correlationID) : Task.CompletedTask
-					).ConfigureAwait(false);
+					if (Global.IsVisitLogEnabled)
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"The connection of the WebSocket APIs was authenticated" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Status: {websocket.GetStatus()}", null, Global.ServiceName, LogLevel.Information, correlationID);
+					if (Global.IsDebugLogEnabled)
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Successfully authenticate the session" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" + $"- Request: {requestObj.ToJson().ToString(Formatting.None)}" + "\r\n" + $"- Session: {session.ToJson().ToString(Formatting.None)}", null, Global.ServiceName, LogLevel.Information, correlationID);
 				}
 
 				// response to a heartbeat => refresh the session
@@ -708,7 +698,7 @@ namespace net.vieapps.Services.APIGateway
 				{
 					session.SendSessionState("Users", $"{verb} /session");
 					if (Global.IsDebugLogEnabled)
-						await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Successfully send an inter-communicate message to refresh a session when got a response of a heartbeat signal" + "\r\n" + websocket.GetConnectionInfo(session), null, Global.ServiceName, LogLevel.Information, correlationID).ConfigureAwait(false);
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Successfully send an inter-communicate message to refresh a session when got a response of a heartbeat signal" + "\r\n" + websocket.GetConnectionInfo(session), null, Global.ServiceName, LogLevel.Information, correlationID);
 				}
 
 				// unknown
@@ -717,17 +707,14 @@ namespace net.vieapps.Services.APIGateway
 			}
 			catch (Exception ex)
 			{
-				await Task.WhenAll
-				(
-					websocket.SendAsync(ex, correlationID, requestObj.Get<string>("ID")),
-					Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs",
-						$"Error occurred while processing the session" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" +
-						$"- Status: {websocket.GetStatus()}" + "\r\n" +
-						$"- Request: {requestObj.ToJson().ToString(RESTfulAPIs.JsonFormat)}" + "\r\n" +
-						$"- Session: {session?.ToJson().ToString(RESTfulAPIs.JsonFormat)}" + "\r\n" +
-						$"- Error: {ex.Message}"
-					, ex, Global.ServiceName, LogLevel.Error, correlationID)
-				).ConfigureAwait(false);
+				await websocket.SendAsync(ex, correlationID, requestObj.Get<string>("ID")).ConfigureAwait(false);
+				Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs",
+					$"Error occurred while processing the session" + "\r\n" + GetConnectionInfo(websocket) + "\r\n" +
+					$"- Status: {websocket.GetStatus()}" + "\r\n" +
+					$"- Request: {requestObj.ToJson().ToString(RESTfulAPIs.JsonFormat)}" + "\r\n" +
+					$"- Session: {session?.ToJson().ToString(RESTfulAPIs.JsonFormat)}" + "\r\n" +
+					$"- Error: {ex.Message}"
+				, ex, Global.ServiceName, LogLevel.Error, correlationID);
 				if (ex is InvalidSessionException)
 				{
 					await WebSocketAPIs.WebSocket.CloseWebSocketAsync(websocket, WebSocketCloseStatus.PolicyViolation, ex.Message).ConfigureAwait(false);
@@ -773,7 +760,7 @@ namespace net.vieapps.Services.APIGateway
 					}
 					catch (Exception ex)
 					{
-						await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while parsing body of the 'x-body' parameter => {ex.Message}", ex).ConfigureAwait(false);
+						Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", $"Error occurred while parsing body of the 'x-body' parameter => {ex.Message}", ex);
 					}
 				var extra = new Dictionary<string, string>(requestObj.Get("Extra", new Dictionary<string, string>()), StringComparer.OrdinalIgnoreCase);
 				if (verb.IsEquals("GET") && query.Remove("x-request-extra", out var extraInfo) && !string.IsNullOrWhiteSpace(extraInfo))
@@ -799,7 +786,7 @@ namespace net.vieapps.Services.APIGateway
 
 					// prepare related information
 					if ("account".IsEquals(requestInfo.ObjectName) || "otp".IsEquals(requestInfo.ObjectName))
-						requestInfo.PrepareAccountRelated(async (msg, ex) => await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", msg, ex, Global.ServiceName, LogLevel.Error, correlationID).ConfigureAwait(false));
+						requestInfo.PrepareAccountRelated((msg, ex) => Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", msg, ex, Global.ServiceName, LogLevel.Error, correlationID));
 
 					// validate captcha
 					requestInfo.CaptchaIsValid();
@@ -875,7 +862,7 @@ namespace net.vieapps.Services.APIGateway
 				{
 					WebSocketAPIs.Logger.LogError($"Error occurred while sending an error message via WebSocket => {wse.Message}", wse);
 				}
-				await Global.WriteLogsAsync(WebSocketAPIs.Logger, "WebSocketAPIs", body?.Get<string>("Message"), ex, Global.ServiceName, LogLevel.Error, correlationID, $"Request: {requestObj.ToJson().AsString(RESTfulAPIs.JsonFormat)}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}").ConfigureAwait(false);
+				Global.WriteServiceLog(WebSocketAPIs.Logger, "WebSocketAPIs", body?.Get<string>("Message"), ex, Global.ServiceName, LogLevel.Error, correlationID, $"Request: {requestObj.ToJson().AsString(RESTfulAPIs.JsonFormat)}\r\nWebSocket Info:\r\n{websocket.GetConnectionInfo()}");
 			}
 			catch (Exception ex)
 			{

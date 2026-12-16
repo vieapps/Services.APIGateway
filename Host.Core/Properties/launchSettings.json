@@ -1,8 +1,0 @@
-{
-	"profiles": {
-		"APIGateway.ServiceHosting": {
-			"commandName": "Project",
-			"commandLineArgs": "/svc:net.vieapps.Services.SeedingFarms.ServiceComponent,VIEApps.Services.SeedingFarms /do-sync-work /repository:false"
-		}
-	}
-}

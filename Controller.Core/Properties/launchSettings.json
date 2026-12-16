@@ -1,8 +1,0 @@
-{
-	"profiles": {
-		"APIGateway.Controller": {
-			"commandName": "Project",
-			"commandLineArgs": "/no-business-services /no-helper-services /no-helper-timers"
-		}
-	}
-}

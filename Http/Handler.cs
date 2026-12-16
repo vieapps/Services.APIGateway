@@ -45,7 +45,7 @@ namespace net.vieapps.Services.APIGateway
 					await (context.Request.Path.Value.IsEquals(this.LoadBalancerHealthCheckURL) ? context.WriteAsync("OK", "text/plain", null, 0, null, TimeSpan.Zero, null, Global.CancellationToken) : this.ProcessRequestAsync(context)).ConfigureAwait(false);
 					Global.Statistics.DecreaseRequest();
 					if (Global.IsVisitLogEnabled)
-						await context.WriteVisitFinishingLogAsync().ConfigureAwait(false);
+						context.WriteVisitFinishingLog();
 				}
 			}
 		}
@@ -130,7 +130,7 @@ namespace net.vieapps.Services.APIGateway
 				{
 					context.SetItem("PipelineStopwatch", Stopwatch.StartNew());
 					if (Global.IsVisitLogEnabled)
-						await context.WriteVisitStartingLogAsync().ConfigureAwait(false);
+						context.WriteVisitStartingLog();
 				}
 			}
 
@@ -156,7 +156,7 @@ namespace net.vieapps.Services.APIGateway
 				}
 				Global.Statistics.DecreaseRequest(false);
 				if (Global.IsVisitLogEnabled)
-					await context.WriteVisitFinishingLogAsync().ConfigureAwait(false);
+					context.WriteVisitFinishingLog();
 			}
 		}
 	}

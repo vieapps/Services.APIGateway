@@ -31,10 +31,10 @@
 		<Content Include="app.linux-x64.config">
 			<DependentUpon>app.config</DependentUpon>
 		</Content>
-		<Content Include="app.osx-x64.config">
+		<Content Include="app.osx-arm64.config">
 			<DependentUpon>app.config</DependentUpon>
 		</Content>
-		<Content Include="app.osx-arm64.config">
+		<Content Include="app.osx-x64.config">
 			<DependentUpon>app.config</DependentUpon>
 		</Content>
 	</ItemGroup>
@@ -44,7 +44,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.2" />
+		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.3" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.*" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.*" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.*" />

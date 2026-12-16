@@ -1,7 +1,0 @@
-{
-	"profiles": {
-		"APIGateway.Router": {
-			"commandName": "Project"
-		}
-	}
-}

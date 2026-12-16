@@ -46,9 +46,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.2" />
-		<PackageReference Include="VIEApps.Components.Utility.AssemblyLoader" Version="10.11.2612.2" />
-		<PackageReference Include="VIEApps.Components.Utility.Image" Version="10.11.2612.2" />
+		<PackageReference Include="VIEApps.Services.Base" Version="10.11.2612.3" />
+		<PackageReference Include="VIEApps.Components.Utility.AssemblyLoader" Version="10.11.2612.3" />
+		<PackageReference Include="VIEApps.Components.Utility.Image" Version="10.11.2612.3" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.*" />
 	</ItemGroup>
 

@@ -35,7 +35,6 @@ namespace net.vieapps.Services.APIGateway
 					if (Global.IsVisitLogEnabled)
 						context.WriteServiceLog(Global.Logger, "WebSocketAPIs", $"Wrap an EventStream connection successful\r\n- Endpoint: {context.GetRemoteIPAddress()}:{context.Connection.RemotePort}\r\n- URI: {context.GetRequestUri()}{(Global.IsDebugLogEnabled ? $"\r\n- Headers:\r\n\t{context.Request.Headers.Select(kvp => $"{kvp.Key}: {kvp.Value}").Join("\r\n\t")}" : "")}");
 					await APIGateway.WebSocketAPIs.WrapEventStreamAsync(context).ConfigureAwait(false);
-
 				}
 
 				// HTTP

@@ -34,15 +34,15 @@ namespace net.vieapps.Services.APIGateway
 			// prepare environment (run as a Windows service or a systemd service => always run as a background service)
 			args ??= [];
 			var isWindowsService = WindowsServiceHelpers.IsWindowsService();
-			if ((isWindowsService || SystemdHelpers.IsSystemdService()) && args.FirstOrDefault(a => a.StartsWith("/daemon")) == null)
+			if ((isWindowsService || SystemdHelpers.IsSystemdService()) && args.FirstOrDefault(arg => arg.StartsWith("/daemon")) == null)
 				args = [.. args, "/daemon"];
-			var isUserInteractive = Environment.UserInteractive && args.FirstOrDefault(a => a.StartsWith("/daemon")) == null;
-			var isDocker = args.FirstOrDefault(a => a.StartsWith("/docker")) != null;
+			var isUserInteractive = Environment.UserInteractive && args.FirstOrDefault(arg => arg.StartsWith("/daemon")) == null;
+			var isDocker = args.FirstOrDefault(arg => arg.StartsWith("/docker")) != null;
 			Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
 			Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 			// prepare logging
-			var loglevel = args.FirstOrDefault(a => a.StartsWith("/loglevel:"))?.Replace("/loglevel:", "");
+			var loglevel = args.FirstOrDefault(arg => arg.StartsWith("/loglevel:"))?.Replace("/loglevel:", "");
 			if (string.IsNullOrWhiteSpace(loglevel))
 				loglevel = ConfigurationManager.AppSettings["Logs:Level"];
 			if (!Enum.TryParse(loglevel, true, out LogLevel logLevel))

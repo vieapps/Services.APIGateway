@@ -195,7 +195,6 @@ namespace net.vieapps.Services.APIGateway
 						var totalProcessorTime = process.TotalProcessorTime;
 						var cpuUsedMilliseconds = (totalProcessorTime - this.LastTotalProcessorTime).TotalMilliseconds;
 						var elapsedMilliseconds = (now - this.LastCheckTime).TotalMilliseconds;
-
 						if (this.LastCheckTime != DateTime.MinValue && elapsedMilliseconds > 0)
 						{
 							this.CpuUsage = cpuUsedMilliseconds / (elapsedMilliseconds * Environment.ProcessorCount) * 100;
@@ -1056,7 +1055,7 @@ namespace net.vieapps.Services.APIGateway
 					// capture the output (redirect the standard input/output/error) on Linux/macOS only:
 					// - Linux/macOS: stop the instance by sending 'exit' via standard input, got messages via standard output
 					// - Windows: must NOT redirect (and must create no window), otherwise the process info (TotalProcessorTime, WorkingSet64) is always 0
-					//   => CPU/RAM thresholds never work (no error, no log); stop the instance by the '/agc:s' signal (named EventWaitHandle) instead
+					//   => CPU/RAM thresholds never work (no error, no log); stop the instance by the '/agc:s' signal (EventWaitHandle) instead
 					!isWindows
 				);
 
@@ -1156,7 +1155,6 @@ namespace net.vieapps.Services.APIGateway
 					{
 						// move to the next recycle time first (anchored to the current recycle time, no drift; the next ticks in the window will not recycle again)
 						svcInfo.RecycleAt = svcInfo.GetNextRecycleTime(svcInfo.RecycleAt.Value);
-						Global.OnProcess?.Invoke($"Try to recycle the service '{kvp.Key}' [PID: {pid}]");
 
 						// stop the service (send the stop signal, kill when timeout), keep the 'Running' state to let the watcher re-start the service (restart: true)
 						svcInfo.Stop
@@ -1172,8 +1170,8 @@ namespace net.vieapps.Services.APIGateway
 						svcInfo.Watch();
 						if (isWatching)
 						{
-							var terminatedByHighCpu = !isRecycled && svcInfo.CpuThreshold > 0 && svcInfo.CpuUsage >= svcInfo.CpuThreshold;
-							var terminatedByHighMemory = !isRecycled && svcInfo.MemoryThreshold > 0 && svcInfo.MemoryUsage >= svcInfo.MemoryThreshold;
+							var terminatedByHighCpu = svcInfo.CpuThreshold > 0 && svcInfo.CpuUsage >= svcInfo.CpuThreshold;
+							var terminatedByHighMemory = svcInfo.MemoryThreshold > 0 && svcInfo.MemoryUsage >= svcInfo.MemoryThreshold;
 							if (terminatedByHighCpu || terminatedByHighMemory)
 							{
 								svcInfo.Stop

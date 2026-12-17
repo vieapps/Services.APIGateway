@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
@@ -42,10 +43,11 @@ namespace net.vieapps.Services.APIGateway
 
 			var apiCall = args?.FirstOrDefault(arg => arg.IsStartsWith("/agc:"));
 			var isUserInteractive = Environment.UserInteractive && apiCall == null;
+			var isDocker = args?.FirstOrDefault(arg => arg.IsStartsWith("/docker")) != null;
 			var doSyncWork = args?.FirstOrDefault(arg => arg.IsStartsWith("/do-sync-work")) != null;
 			var startBeforeDoingSyncWork = doSyncWork && args?.FirstOrDefault(arg => arg.IsStartsWith("/start-before-sync-work")) != null;
 			var connectRouterBeforeDoingSyncWork = doSyncWork && !startBeforeDoingSyncWork && args?.FirstOrDefault(arg => arg.IsStartsWith("/connect-router")) != null;
-			var powered = $"VIEApps NGX API Gateway - Service Hosting {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLower()} {Assembly.GetCallingAssembly().GetVersion()}";
+			var powered = $"VIEApps NGX API Gateway - Service Hosting {RuntimeInformation.ProcessArchitecture.ToString().ToLower()} {Assembly.GetCallingAssembly().GetVersion()}";
 
 			// prepare type name
 			this.ServiceTypeName = args?.FirstOrDefault(arg => arg.IsStartsWith("/svc:"))?.Replace(StringComparison.OrdinalIgnoreCase, "/svc:", "");
@@ -150,7 +152,7 @@ namespace net.vieapps.Services.APIGateway
 
 			// prepare the signal to start/stop when the service was called from API Gateway
 			EventWaitHandle eventWaitHandle = null;
-			var useEventWaitHandle = OperatingSystem.IsWindows() && !isUserInteractive && !doSyncWork;
+			var useEventWaitHandle = OperatingSystem.IsWindows() && !isUserInteractive && !doSyncWork && !isDocker;
 			if (useEventWaitHandle)
 			{
 				// get the flag of the existing instance
@@ -264,7 +266,7 @@ namespace net.vieapps.Services.APIGateway
 			// start the service
 			logger.LogInformation($"The service is starting");
 			logger.LogInformation($"Service info: {service.ServiceName} - v{this.ServiceType.Assembly.GetVersion()}");
-			logger.LogInformation($"Working mode: {(isUserInteractive ? "Interactive app" : "Background service")}");
+			logger.LogInformation($"Working mode: {(isUserInteractive ? "Interactive app" : "Background service")}{(isDocker ? " (container)" : "")}");
 			logger.LogInformation($"Starting arguments: {(args != null && args.Count > 0 ? args.Join(" ") : "None")}");
 
 			if (!doSyncWork || startBeforeDoingSyncWork)
@@ -327,6 +329,20 @@ namespace net.vieapps.Services.APIGateway
 					eventWaitHandle.Dispose();
 					logger.LogDebug(">>>>> Got \"stop\" call from API Gateway Controller ...............");
 				}
+
+				// running in a container (Docker/K8s pod - no standard input, no API Gateway Controller) => wait for the SIGTERM signal ('docker stop', K8s pod termination)
+				else if (isDocker)
+				{
+					using var stopSignal = new ManualResetEventSlim(false);
+					using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+					{
+						context.Cancel = true; // terminate by ourself (unregister, disconnect, ...) instead of the default process exit
+						stopSignal.Set();
+					});
+					stopSignal.Wait();
+					logger.LogDebug(">>>>> Got \"SIGTERM\" signal ...............");
+				}
+
 				else
 				{
 					var command = Console.ReadLine();

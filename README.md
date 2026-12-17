@@ -203,6 +203,7 @@ Applied for all cases (stop, recycle, reach CPU/RAM threshold):
 
 - Windows: the controller calls the service hosting with `/agc:s` (named event wait handle), then kills the process when it's still running after 10 seconds (or the app setting `Controller:Services:StoppingTimeout` when it's greater)
 - Linux/macOS: the controller sends `exit` command via standard input, then kills the process when it's still running after the timeout (app setting `Controller:Services:StoppingTimeout`, in seconds, default is 5)
+- Container (Docker/K8s pod, no controller): run the service hosting with `/docker` (no standard input is required), the service is stopped gracefully when the container receives the `SIGTERM` signal (`docker stop`, K8s pod termination)
 
 ### Windows service
 

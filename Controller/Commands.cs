@@ -53,8 +53,14 @@ namespace net.vieapps.Services.APIGateway
 						var controllers = Program.Manager.AvailableControllers;
 						var info = $"Controllers - Total instance(s): {Program.Manager.AvailableControllers.Count:#,##0} - Available instance(s): {Program.Manager.AvailableControllers.Where(kvp => kvp.Value.Available).Count():#,##0}";
 						Program.Manager.AvailableControllers.ForEach(controller => info += "\r\n\t" + $"- ID: {controller.ID} - Status: {(controller.Available ? "Available" : "Unavailable")} - Working mode: {controller.Mode} - Platform: {controller.Platform}");
+
+						var httpControllerIDs = Program.Manager.AvailableServices.Values.SelectMany(svc => svc).Select(svc => svc.ControllerID).Where(Extensions.IsHttpControllerID).Distinct().ToList();
+						if (httpControllerIDs.Count > 0)
+							info += "\r\n" + $"HTTP controllers: {httpControllerIDs.Join(", ")}";
+
 						info += "\r\n" + $"Services - Total: {Program.Manager.AvailableServices.Count:#,##0} - Available: {Program.Manager.AvailableServices.Where(kvp => kvp.Value.FirstOrDefault(svc => svc.Available) != null).Count():#,##0} - Running: {Program.Manager.AvailableServices.Where(kvp => kvp.Value.FirstOrDefault(svc => svc.Running) != null).Count():#,##0}";
 						Program.Manager.AvailableServices.OrderBy(kvp => kvp.Key).ForEach(kvp => info += "\r\n\t" + $"- URI: services.{kvp.Key} - Available instance(s): {kvp.Value.Where(svc => svc.Available).Count():#,##0} - Running instance(s): {kvp.Value.Where(svc => svc.Running).Count():#,##0}");
+
 						Program.Logger.LogInformation(info);
 					}
 					else if (controllerID.IsEquals("local") || controllerID.IsEquals(Program.Controller.Info.ID))
@@ -98,9 +104,8 @@ namespace net.vieapps.Services.APIGateway
 						});
 						Program.Logger.LogInformation(info);
 					}
-					else if (Program.Manager.AvailableControllers.ContainsKey(controllerID))
+					else if (Program.Manager.AvailableControllers.TryGetValue(controllerID, out var controller))
 					{
-						var controller = Program.Manager.AvailableControllers[controllerID];
 						var info =
 							$"Controller:" + "\r\n\t" +
 							$"- ID: {controller.ID}" + "\r\n\t" +
@@ -114,13 +119,14 @@ namespace net.vieapps.Services.APIGateway
 							: $"- Last working time: {controller.Timestamp.ToDTString()}";
 						var services = Program.Manager.AvailableServices.Values.Select(svc => svc.FirstOrDefault(svcInfo => svcInfo.ControllerID.Equals(controller.ID))).Where(svcInfo => svcInfo != null).OrderBy(svcInfo => svcInfo.Name).ToList();
 						info += "\r\n" + $"Services - Available: {services.Where(svc => svc.Available).Count():#,##0} - Running: {services.Where(svc => svc.Running).Count():#,##0}";
-						services.ForEach(svc =>
-						{
-							info += "\r\n\t" + $"- URI: services.{svc.Name} ({svc.UniqueName}) - Status: {(svc.Running ? "Running" : "Stopped")}";
-							info += svc.Running
-								? $" - Starting time: {svc.Timestamp.ToDTString()} [Served times: {svc.Timestamp.GetElapsedTimes()}] - Invoked by: {svc.InvokeInfo}"
-								: $" - Last working time: {svc.Timestamp.ToDTString()}";
-						});
+						services.ForEach(svc => info += "\r\n\t" + Commands.GetInfo(svc));
+						Program.Logger.LogInformation(info);
+					}
+					else if (Extensions.IsHttpControllerID(controllerID))
+					{
+						var services = Program.Manager.AvailableServices.Values.SelectMany(svc => svc).Where(svcInfo => svcInfo.ControllerID.IsEquals(controllerID)).OrderBy(svcInfo => svcInfo.Name).ThenBy(svcInfo => svcInfo.UniqueName).ToList();
+						var info = $"HTTP services - Available: {services.Where(svc => svc.Available).Count():#,##0} - Running: {services.Where(svc => svc.Running).Count():#,##0}";
+						services.ForEach(svc => info += "\r\n\t" + Commands.GetInfo(svc));
 						Program.Logger.LogInformation(info);
 					}
 					else
@@ -193,6 +199,16 @@ namespace net.vieapps.Services.APIGateway
 		}
 
 		/// <summary>
+		/// Gets the information of a business service (of other controllers) or a HTTP service
+		/// </summary>
+		/// <param name="svc">The information of a service</param>
+		/// <returns></returns>
+		static string GetInfo(ServiceInfo svc)
+			=> $"- URI: services.{svc.Name} ({svc.UniqueName}) - Status: {(svc.Running ? "Running" : "Stopped")}" + (svc.Running
+				? $" - Starting time: {svc.Timestamp.ToDTString()} [Served times: {svc.Timestamp.GetElapsedTimes()}] - Invoked by: {svc.InvokeInfo}"
+				: $" - Last working time: {svc.Timestamp.ToDTString()}");
+
+		/// <summary>
 		/// Starts/Stops all instances of a business service (on all controllers)
 		/// </summary>
 		/// <param name="name">The name of a business service</param>
@@ -204,17 +220,19 @@ namespace net.vieapps.Services.APIGateway
 				Program.Logger.LogWarning($"Service \"{name}\" is not found");
 				return;
 			}
+
 			Console.Write($"Are you sure you want to {(start ? "start" : "stop")} all instances of the \"{name}\" service? [y/N] ");
 			if (!"y".IsEquals(Console.ReadLine()?.Trim()))
 				return;
+
 			var svcArgs = Program.Controller.GetServiceArguments().Replace("/", "/call-");
-			Program.Manager.AvailableControllers.Keys.ToList().ForEach(controllerID => Task.Run(() =>
+			Program.Manager.AvailableControllers.Keys.ToList().ForEach(controllerID =>
 			{
 				if (start)
 					Program.Manager.StartBusinessService(controllerID, name, svcArgs);
 				else
 					Program.Manager.StopBusinessService(controllerID, name);
-			}).ConfigureAwait(false));
+			}, true);
 		}
 	}
 }

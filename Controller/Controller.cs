@@ -1746,40 +1746,30 @@ namespace net.vieapps.Services.APIGateway
 			}
 		}
 
-		public async Task SendInterCommunicateMessageAsync(string type, JToken data = null, CancellationToken cancellationToken = default)
-		{
-			try
+		public void SendInterCommunicateMessage(string type, JToken data = null)
+			=> new CommunicateMessage("APIGateway")
 			{
-				await new CommunicateMessage("APIGateway")
-				{
-					Type = type,
-					Data = data ?? new JObject()
-				}.SendAsync(cancellationToken).ConfigureAwait(false);
-			}
-			catch (Exception ex)
-			{
-				Global.OnError?.Invoke($"Cannot send an inter-communicate message => {ex.Message}", ex);
-			}
-		}
+				Type = type,
+				Data = data ?? new JObject()
+			}.Send();
 
-		Task SendServiceInfoAsync(string name, string args, bool available, bool running)
-			=> this.SendInterCommunicateMessageAsync
-			(
-				"Service#Info",
-				new ServiceInfo
-				{
-					Name = name,
-					UniqueName = Extensions.GetUniqueName(name, args?.ToArray(' ')),
-					ControllerID = this.Info.ID,
-					InvokeInfo = Extensions.GetInvokeInfo(),
-					Available = available,
-					Running = running
-				}.ToJson(),
-				this.CancellationToken
-			);
+		public Task SendInterCommunicateMessageAsync(string type, JToken data = null, CancellationToken cancellationToken = default)
+			=> UtilityService.ExecuteTask(() => this.SendInterCommunicateMessage(type, data), cancellationToken);
 
 		void SendServiceInfo(string name, string args, bool available, bool running)
-			=> this.SendServiceInfoAsync(name, args, available, running).Execute();
+			=> this.SendInterCommunicateMessage("Service#Info", new ServiceInfo
+			{
+				Name = name,
+				UniqueName = Extensions.GetUniqueName(name, args?.ToArray(' ')),
+				ControllerID = this.Info.ID,
+				InvokeInfo = Extensions.GetInvokeInfo(args?.ToArray(' ')),
+				Timestamp = running ? this.GetServiceProcessInfo(name)?.Instance?.StartTime ?? DateTime.Now : DateTime.Now,
+				Available = available,
+				Running = running
+			}.ToJson());
+
+		Task SendServiceInfoAsync(string name, string args, bool available, bool running)
+			=> UtilityService.ExecuteTask(() => this.SendServiceInfo(name, args, available, running), this.CancellationToken);
 		#endregion
 
 	}

@@ -602,11 +602,11 @@ namespace net.vieapps.Services.APIGateway
 		static async Task CreateOrRenewSessionAsync(this HttpContext context, RequestInfo requestInfo, JToken session = null, bool sendSessionState = true)
 		{
 			// call the service of users to create/renew session
-			var body = (session ?? requestInfo.Session.GetSessionBody()).ToString(Formatting.None);
+			var body = (session ?? requestInfo.Session.GetSessionBody()).AsString();
 			await context.CallServiceAsync(new RequestInfo(requestInfo.Session, "Users", "Session", "POST")
 			{
 				Body = body,
-				Extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+				Extra = new(StringComparer.OrdinalIgnoreCase)
 				{
 					{ "Signature", body.GetHMACSHA256(Global.ValidationKey) }
 				},
@@ -1482,7 +1482,8 @@ namespace net.vieapps.Services.APIGateway
 				else
 				{
 					var controllerID = message.Data.Get<string>("ControllerID");
-					var service = services.FirstOrDefault(svc => name.IsEquals(svc.Get<string>("Name")) && controllerID.IsEquals(svc.Get<string>("ControllerID")));
+					var uniqueName = message.Data.Get<string>("UniqueName");
+					var service = services.FirstOrDefault(svc => name.IsEquals(svc.Get<string>("Name")) && uniqueName.IsEquals(svc.Get<string>("UniqueName")) && controllerID.IsEquals(svc.Get<string>("ControllerID")));
 					if (service == null)
 						services.Add(message.Data as JObject);
 					else
@@ -1505,8 +1506,7 @@ namespace net.vieapps.Services.APIGateway
 					RESTfulAPIs.Services.ForEach(kvp =>
 					{
 						var service = kvp.Value.FirstOrDefault(svc => kvp.Key.IsEquals(svc.Get<string>("Name")) && controllerID.IsEquals(svc.Get<string>("ControllerID")));
-						if (service != null)
-							service["Available"] = service["Running"] = false;
+						service?["Available"] = service["Running"] = false;
 					});
 				}
 			}

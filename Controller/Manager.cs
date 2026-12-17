@@ -26,13 +26,15 @@ namespace net.vieapps.Services.APIGateway
 				{
 					try
 					{
-						await (this.Instance != null ? this.Instance.DisposeAsync().AsTask() : Task.CompletedTask).ConfigureAwait(false);
+						if (this.Instance != null)
+							await this.Instance.DisposeAsync().ConfigureAwait(false);
 					}
 					catch { }
 					this.Instance = await Router.IncomingChannel.RegisterAsync<IManager>(() => this, RegistrationInterceptor.Create()).ConfigureAwait(false);
 
 					this.Communicator?.Dispose();
-					this.Communicator = Router.IncomingChannel.Subscribe<CommunicateMessage>(
+					this.Communicator = Router.IncomingChannel.Subscribe<CommunicateMessage>
+					(
 						"messages.services.apigateway",
 						message => this.ProcessInterCommunicateMessage(message),
 						exception => Global.OnError?.Invoke($"Error occurred while fetching inter-communicate message => {exception.Message}", exception)
@@ -253,13 +255,8 @@ namespace net.vieapps.Services.APIGateway
 				{
 					case "info":
 					case "connect":
-						if (this.Controllers.TryGetValue(message.Data.Get<string>("ID"), out controller))
-							controller.CopyFrom(message.Data, "ID".ToHashSet());
-						else
-						{
-							controller = message.Data.FromJson<ControllerInfo>();
-							this.Controllers.TryAdd(controller.ID, controller);
-						}
+						controller = message.Data.FromJson<ControllerInfo>();
+						this.Controllers[controller.ID] = controller;
 #if DEBUG
 						Global.OnProcess?.Invoke($"{(message.Type.ToArray('#').Last().IsEquals("info") ? "Got information of a controller" : "A controller was connected")} => {message.ToJson()}");
 #endif
@@ -308,7 +305,9 @@ namespace net.vieapps.Services.APIGateway
 					services.Add(serviceInfo);
 				else
 				{
-					if (svcInfo.Available != serviceInfo.Available || svcInfo.Running != serviceInfo.Running)
+					if (serviceInfo.Running)
+						svcInfo.Timestamp = serviceInfo.Timestamp;
+					else if (svcInfo.Available != serviceInfo.Available || svcInfo.Running != serviceInfo.Running)
 						svcInfo.Timestamp = DateTime.Now;
 					svcInfo.Available = serviceInfo.Available;
 					svcInfo.Running = serviceInfo.Running;

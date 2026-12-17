@@ -11,7 +11,7 @@
 		<RootNamespace>net.vieapps.Services.APIGateway</RootNamespace>
 		<StartupObject>net.vieapps.Services.APIGateway.Program</StartupObject>
 		<AssemblyName>VIEApps.Services.APIGateway</AssemblyName>
-		<AssemblyTitle>VIEApps NGX API Gateway</AssemblyTitle>
+		<AssemblyTitle>VIEApps NGX API Gateway Router</AssemblyTitle>
 		<Authors>VIEApps.net</Authors>
 		<Company>VIEApps.net</Company>
 		<Product>VIEApps NGX</Product>
